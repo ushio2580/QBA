@@ -20,6 +20,8 @@ Initial entries describe agreed product direction / proposed defaults, not verif
 - DEC-012 (confirmed checkpoint, 2026-11-24): dash and shield use discrete `game:action` events with server-side cooldown validation and state feedback. Preserve authoritative validation; end-to-end behavior still needs a real Socket.IO test.
 - DEC-013 (confirmed fix, 2026-11-24): validate production `SESSION_SECRET` before opening or mutating SQLite. Reject missing, blank, short and known placeholder values; preserve configured bytes so a deployment does not rotate existing sessions. Keep the development fallback only outside production. Evidence: `node test/config.test.js` passes 5/5; the live Render setting still needs a safe manual check.
 - DEC-014 (user-approved workflow, 2026-11-24): test and stabilize a complete local two-player match before testing the online deployment. A report of an intermittent post-answer freeze and Player 2 movement failure must be reproduced locally before changing the game loop or deploying a speculative fix.
+- DEC-015 (accepted, 2026-11-30). Start each question at fixed symmetric spawn coordinates and randomize the letters around each spawn. This prevents carryover positions from placing zones outside the arena or triggering an idle answer. QA30 and QA32 verify the reported failure cases.
+- DEC-016 (accepted, 2026-11-30). Host practice uses the same authoritative arena and seeded questions against a bot. Keep one practice per host in memory, with no public room or saved results. QA33 verifies authorization and persistence boundaries.
 
 ## New entry template
 ### DEC-XXX — Title

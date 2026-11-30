@@ -12,9 +12,16 @@ export function startArena(container, socket, handlers = {}) {
       gameRuntime.scene = this;
       this.input.keyboard.addCapture(['W','A','S','D','UP','DOWN','LEFT','RIGHT','SPACE']);
       this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,E'); gameRuntime.keys = this.keys;
+      const floor = this.add.graphics();
+      floor.fillStyle(0x10172c,1).fillRoundedRect(12,12,936,516,28);
+      floor.lineStyle(1,0x293353,.8).strokeRoundedRect(12,12,936,516,28);
+      floor.lineStyle(1,0x212b49,.42);
+      for(let x=44;x<950;x+=48)floor.lineBetween(x,24,x,516);
+      for(let y=36;y<520;y+=48)floor.lineBetween(24,y,936,y);
+      floor.lineStyle(3,0x55e8df,.7).strokeRoundedRect(23,23,914,494,22);
       this.graphics = this.add.graphics();
       this.playerLabels = Array.from({length:2}, () => this.add.text(0,0,'',{fontFamily:'Inter,system-ui',fontSize:'11px',color:'#f4f6ff',fontStyle:'bold',align:'center',backgroundColor:'#10172c'}).setPadding(6,3).setOrigin(.5,1).setDepth(6).setVisible(false));
-      this.zoneLabels = Array.from({length:4}, () => this.add.text(0,0,'',{fontFamily:'Inter,system-ui',fontSize:'20px',fontStyle:'900',color:'#ffffff'}).setOrigin(.5).setDepth(2).setVisible(false));
+      this.zoneLabels = Array.from({length:4}, () => this.add.text(0,0,'',{fontFamily:'Inter,system-ui',fontSize:'28px',fontStyle:'900',color:'#ffffff',stroke:'#10172c',strokeThickness:4}).setOrigin(.5).setDepth(2).setVisible(false));
       this.trapLabels = Array.from({length:4}, () => this.add.text(0,0,'⚠',{fontFamily:'system-ui',fontSize:'14px',color:'#ffce65'}).setOrigin(.5).setDepth(3).setVisible(false));
     },
     update(time, delta) {
@@ -29,12 +36,6 @@ export function startArena(container, socket, handlers = {}) {
       }:s;
       this.graphics.clear();
       const g=this.graphics;
-      g.fillStyle(0x10172c,1); g.fillRoundedRect(12,12,936,516,28);
-      g.lineStyle(1,0x293353,.8); g.strokeRoundedRect(12,12,936,516,28);
-      // Subtle arena grid and accessible perimeter marks.
-      g.lineStyle(1,0x212b49,.42);
-      for(let x=44;x<950;x+=48){g.lineBetween(x,24,x,516);} for(let y=36;y<520;y+=48){g.lineBetween(24,y,936,y);}
-      g.lineStyle(3,0x55e8df,.7); g.strokeRoundedRect(23,23,914,494,22);
       (renderState.zones||[]).forEach((z,i)=>{
         const color=[0xff657f,0x5bb6ff,0xffc857,0x69e4a5][i%4];
         g.fillStyle(color,.14); g.fillCircle(z.x,z.y,44);
@@ -74,7 +75,7 @@ export function startArena(container, socket, handlers = {}) {
       });
       const elapsed=Math.max(0,s.endsAt-Date.now());
       if(gameRuntime.handlers?.hud&&time-(this.lastHud||0)>100){gameRuntime.handlers.hud(renderState,elapsed);this.lastHud=time;}
-      if(s.phase==='ACTIVE'&&!s.self?.locked){
+      if(gameRuntime.socket?.connected&&s.phase==='ACTIVE'&&s.self?.alive&&!s.self.locked){
         const key=this.keys||{};
         let ax=(key.D?.isDown||key.RIGHT?.isDown?1:0)-(key.A?.isDown||key.LEFT?.isDown?1:0);
         let ay=(key.S?.isDown||key.DOWN?.isDown?1:0)-(key.W?.isDown||key.UP?.isDown?1:0);
@@ -87,13 +88,21 @@ export function startArena(container, socket, handlers = {}) {
     }
   };
   const app = new Phaser.Game({ type: Phaser.AUTO, parent: container, backgroundColor:'#0e1427', scale:{mode:Phaser.Scale.FIT,autoCenter:Phaser.Scale.CENTER_BOTH,width:960,height:540}, render:{antialias:true,pixelArt:false,roundPixels:true}, scene });
-  return { destroy:()=>{app.destroy(true);gameRuntime.scene=null;gameRuntime.state=null;gameRuntime.previousState=null;gameRuntime.moveInput={active:false,x:0,y:0};}, setState:state=>{gameRuntime.previousState=gameRuntime.state?.matchId===state.matchId?gameRuntime.state:null;gameRuntime.state=state;gameRuntime.receivedAt=performance.now();}, setQuestion:q=>{gameRuntime.question=q;} };
+  return {
+    destroy:()=>{app.destroy(true);gameRuntime.scene=null;gameRuntime.state=null;gameRuntime.previousState=null;gameRuntime.moveInput={active:false,x:0,y:0};},
+    setState(state) {
+      const previous = gameRuntime.state;
+      gameRuntime.previousState = previous?.matchId === state.matchId && previous.questionNumber === state.questionNumber && previous.question && state.question ? previous : null;
+      gameRuntime.state = state;
+      gameRuntime.receivedAt = performance.now();
+    }
+  };
 }
 
 export function setMoveInput(x,y){gameRuntime.moveInput={active:true,x:Math.max(-1,Math.min(1,Number(x)||0)),y:Math.max(-1,Math.min(1,Number(y)||0))};}
 export function resetMoveInput(){gameRuntime.moveInput={active:false,x:0,y:0};}
 function sendAction(type){
-  if(gameRuntime.state?.phase!=='ACTIVE'||gameRuntime.state?.self?.locked)return;
+  if(!gameRuntime.socket?.connected||gameRuntime.state?.phase!=='ACTIVE'||gameRuntime.state?.self?.locked)return;
   gameRuntime.socket?.emit('game:action',{type});
 }
 export function pressDash(){sendAction('dash');}

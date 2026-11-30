@@ -35,7 +35,7 @@ The gate matrix records the latest known result; checks without evidence remain 
 - Use deterministic seeds/fake clocks in tests where feasible. Isolate test database/rooms. Do not test destructive paths in production.
 - For ongoing verification: configure CI on push/PR once real scripts exist. Optional scheduled audit and external uptime/error monitoring require separate setup. Markdown alone does not execute tests or collect production logs.
 
-## Regression cases added after public source review (all NOT RUN)
+## Regression cases added after public source review
 | ID | Related | Case | Result |
 |---|---|---|---|
 | QA23 | BUG-001 | Production missing/blank/default/short secret fails before SQLite opens; valid 32+ character secret passes without rewriting; development fallback remains available. | PASS (`node test/config.test.js`, 5/5) |
@@ -44,8 +44,12 @@ The gate matrix records the latest known result; checks without evidence remain 
 | QA26 | P15/P20 | Audit spectator role switching, room membership, answer-related data leakage. | NOT RUN |
 | QA27 | P19/P20 | Inspect committed ZIP contents safely for secrets, DBs and unnecessary binaries; no extraction into working tree. | PARTIAL (file list only; no `.env` or database paths listed) |
 | QA28 | P13 | Bracket rounds are dense and client ignores sparse null rounds/malformed player arrays. | PASS (`node test/core.test.js`) |
-| QA29 | P07/P11/P13 | Two real sockets verify bracket state, rival sync, server movement, dash and shield acknowledgements. | BLOCKED (test server cannot bind in audit environment) |
-| QA30 | P07/P09/P11 | With a two-question match, resolve Q1 and verify both players receive Q2 active state and can move authoritatively; record phase, lock and socket status if either freezes. | BLOCKED (scenario added to `test/multiplayer.integration.test.js`, but this environment cannot bind the local server; run in WSL) |
+| QA29 | P07/P11/P13 | Two real sockets verify bracket state, rival sync, server movement, dash and shield acknowledgements. | PASS (local Socket.IO integration) |
+| QA30 | P07/P09/P11 | Lock Q1 at the outer and north zones. Verify two distinct players stay unlocked in Q2 after the hold timer and both then move. | PASS (local Socket.IO integration) |
+| QA31 | P18 | Save each Display Settings checkbox; verify booleans persist in localStorage, classes apply, and choices reload correctly. | PARTIAL (`node test/display-settings.test.js` PASS 1/1; browser save/reload not run) |
+| QA32 | BUG-010/P08/P11 | Verify all four answer circles are visible within world bounds and spawn is outside them for both players across Q1 and Q2. | PASS (local Socket.IO world geometry) |
+| QA33 | P07/P08/P17 | A host can play three questions against a bot and restart. Guests, foreign origins and duplicate sessions are denied. Verify no saved tournament, match or attempts. | PASS (local Socket.IO and temporary SQLite) |
+| QA34 | BUG-010/BUG-011/P11 | Open practice from the dashboard in Chromium. Check 16:9 canvas fit and unobstructed controls at 390×844 and 844×390. Move with emulated touch and verify the answer nodes are retained across server snapshots. | PASS (local production build, headless Chromium, temporary SQLite) |
 
 ## Audit execution evidence — 2026-11-24
 
@@ -63,7 +67,7 @@ Baseline: `d7b2339c84d47060b3f39ac6d03d3f254e4e4a64`; Node `v22.22.1`; npm `9.2.
 | GitHub `main` SHA lookup | PASS | Read-only API returned the same SHA as local HEAD. |
 | Browser/physical devices/Render/load | NOT RUN | No browser framework or device run; no Render dashboard or production settings were accessed; no load run. |
 
-The integration test's SQLite path is isolated in a temporary directory and its test credentials are synthetic. Its child stdout/stderr are suppressed, its port is randomly selected from a fixed range, and cleanup waits a fixed 300 ms after SIGTERM; see BUG-007. No production DB, secrets, deployment, or user data were accessed.
+At the initial audit, the integration test suppressed child stdout/stderr. The Q2 follow-up below updates it to retain the last 6 KB for startup diagnostics, fail fast when the child exits, and wait for shutdown (with a 1-second SIGKILL fallback); the random test port, isolated temporary SQLite DB and synthetic credentials remain. See BUG-007. No production DB, secrets, deployment, or user data were accessed.
 
 ## BUG-001 follow-up — 2026-11-24
 
@@ -77,3 +81,40 @@ Baseline: `b226721a7d1887c2bc0c96f91446d6fe4b84acf9`.
 | `node test/multiplayer.integration.test.js` | FAIL / BLOCKED | Updated two-question case does not reach its assertions; startup health wait fails with `QBA server did not become healthy.` Prior isolated audit confirmed local bind denial (`EPERM`). Rerun in WSL. |
 
 Render's live `SESSION_SECRET` was not inspected. Verify that it exists without exposing its value before deploying; live-host configuration remains unverified.
+
+## Q2 movement / Display Settings follow-up — 2026-11-24
+
+Baseline HEAD: `bf9775d4c336925ba6b533633dd33f8707800b97`; branch `main`. Existing uncommitted Display Settings changes were preserved.
+
+| Command/check | Result | Evidence |
+|---|---|---|
+| `npm test` | FAIL / BLOCKED | Config, core and display unit files pass; integration child cannot bind the server socket. |
+| `node test/multiplayer.integration.test.js` | BLOCKED | In 0.42s the improved harness captured `listen EPERM: operation not permitted 127.0.0.1:<port>` and exited before multiplayer assertions. |
+| `npm run build` | PASS_WITH_WARNING | 41 modules; existing >500 kB JS chunk warning. |
+| `node --check test/multiplayer.integration.test.js` | PASS | Updated two-socket test syntax is valid. |
+| Browser / physical devices | NOT RUN | No browser binary is installed in this environment; network restriction also prevents a local server. |
+| Render gameplay | NOT RUN | User workflow requires completing local gameplay first; current deployment log shows startup failure due to missing/invalid `SESSION_SECRET`. |
+
+QA30 was strengthened to model a 1-second reading phase, assert both players are unlocked in the same Q2 match, and send movement inputs every 50 ms. This improves the regression check but does not verify a gameplay fix; BUG-008 remains open pending a real local run.
+
+## Display Settings / Render follow-up — 2026-11-24
+
+Baseline: `bf9775d4c336925ba6b533633dd33f8707800b97`.
+
+| Command/check | Result | Evidence |
+|---|---|---|
+| `node test/display-settings.test.js` | PASS | 1/1; converts checked values to booleans and defaults unchecked values to false. |
+| `node test/config.test.js` | PASS | 5/5 production-secret configuration regressions. |
+| `node test/core.test.js` | PASS | 7/7 existing regressions. |
+| `npm run build` | PASS_WITH_WARNING | 41 modules; existing large JavaScript chunk warning remains. |
+| `npm test` | FAIL / BLOCKED | Display, config and core test files pass. Socket.IO test server fails before assertions while waiting for `/api/health`; local bind restriction was confirmed in earlier audit. |
+| Browser settings interaction | NOT RUN | No browser automation or physical-device test in this environment. |
+| Render deployment | BLOCKED | User's log shows the production guard exits because `SESSION_SECRET` is absent or a known placeholder. No dashboard setting was changed. |
+
+## Q2 integration reproduction / live health — 2026-11-25
+
+| Check | Result | Evidence / limitation |
+|---|---|---|
+| User-run `node test/multiplayer.integration.test.js` in WSL | FAIL / REPRODUCED | After 10.38s, Player 2 was still reported locked in active Q2 at line 152. The test stopped before checking Q2 movement. |
+| Render homepage GET | PASS | Returned HTTP 200 and the QBA HTML shell. This does not verify browser rendering or gameplay. |
+| Render `GET /api/health` | PASS | Returned HTTP 200 with `ok: true`, service `qba`, and 0 active tournaments at the time checked. Socket.IO gameplay, deployed SHA, disk mount, and restart persistence were not checked. |

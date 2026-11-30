@@ -1,6 +1,7 @@
 import { io } from 'socket.io-client';
 import * as XLSX from 'xlsx';
 import { normalizeBracketRounds } from './bracket.js';
+import { displayPreferencesFromFormData } from './display-settings.js';
 import { startArena, setMoveInput, resetMoveInput, pressDash, pressAbility } from './game.js';
 import './style.css';
 
@@ -8,6 +9,7 @@ const app=document.querySelector('#app');
 const characters=[['bot','Basic Bot'],['ninja','Cyber Ninja'],['explorer','Space Explorer'],['knight','Star Knight'],['alien','Alien'],['warrior','Mech Warrior'],['mage','Energy Mage'],['pixel','Pixel Survivor']];
 const colors=['#ff657f','#5bb6ff','#ffc857','#69e4a5'];
 let host=null,socket=null,activeRoom=null,playerPublicId=null,playerId=null,activeQuiz=null,arena=null,gameState=null,questionData=null,activeMatchId=null,currentView='home',hostMode='quizzes',roomTimer=null,featuredMatch=null,spectatorRoomId=null,previewState=new Map(),bracketData=null,analyticsData=null,quizCache=[];
+let hudPhaseKey=null,hudQuestion=null;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $=(sel,root=document)=>root.querySelector(sel);
 const $$=(sel,root=document)=>[...root.querySelectorAll(sel)];
@@ -28,6 +30,8 @@ window.addEventListener('popstate',renderRoute);
 
 async function renderRoute(){
   const path=location.pathname;
+  if(path==='/practice')return renderPractice();
+  if(currentView.startsWith('practice'))disconnectSocket();
   if(path.startsWith('/join/'))return renderJoin(path.split('/')[2]);
   if(path==='/game')return recoverPlayer();
   try{const data=await api('/api/me');host={...data.host,displayName:data.host.displayName||data.host.display_name};return renderDashboard();}
@@ -61,7 +65,7 @@ async function renderDashboard(tab=hostMode){
   const queries=[api('/api/quizzes'),api('/api/results'),api('/api/analytics'),api('/api/tournaments')];
   const [quizzes,results,analytics,rooms]=await Promise.all(queries.map(p=>p.catch(()=>[])));
   quizCache=Array.isArray(quizzes)?quizzes:[];analyticsData=analytics?.questionStats?analytics:null;
-  app.innerHTML=`<div class="dashboard-shell"><aside class="sidebar">${brand()}<div class="side-label">WORKSPACE</div><button class="side-link ${tab==='quizzes'?'active':''}" data-tab="quizzes"><span>▦</span> My quizzes</button><button class="side-link ${tab==='rooms'?'active':''}" data-tab="rooms"><span>⌁</span> New tournament</button><button class="side-link ${tab==='analytics'?'active':''}" data-tab="analytics"><span>◔</span> Learning results</button><div class="sidebar-bottom"><button class="side-link" data-action="accessibility"><span>⚙</span> Display settings</button><div class="host-profile"><div class="profile-avatar">${esc((host.displayName||host.email||'H')[0].toUpperCase())}</div><div><b>${esc(host.displayName||'Host')}</b><small>${esc(host.email||'')}</small></div><button class="icon-button" aria-label="Sign out" title="Sign out" data-action="logout">↗</button></div></div></aside><main class="dash-main"><header class="dash-header"><div><div class="eyebrow">${tab==='rooms'?'TOURNAMENT SETUP':tab==='analytics'?'CLASSROOM INSIGHTS':'YOUR TEACHING HUB'}</div><h1>${tab==='rooms'?'Set up a new tournament':tab==='analytics'?'Learning results':'Good day, '+esc((host.displayName||'Teacher').split(' ')[0])+' ✦'}</h1></div><div class="header-actions"><button class="btn btn-quiet" data-action="logout">Sign out</button>${tab==='quizzes'?'<button class="btn btn-primary" data-action="new-quiz">＋ New quiz</button>':''}</div></header>${rooms?.length?`<section class="active-rooms panel"><div class="panel-heading"><div><div class="eyebrow">ROOMS YOU CAN REJOIN</div><h2>Live tournaments</h2></div></div><div class="active-room-list">${rooms.map(room=>`<div class="active-room-row"><div><b>${esc(room.quizTitle)} · ${esc(room.roomCode)}</b><small>${room.connectedCount} connected · ${room.playerCount} total · ${esc(room.status)}</small></div><button class="btn btn-outline btn-small" data-action="open-room" data-id="${esc(room.publicId)}">Open host controls →</button></div>`).join('')}</div></section>`:''}<section id="dash-content">${tab==='quizzes'?renderQuizLibrary(quizCache):tab==='rooms'?renderRoomSetup(quizCache):renderAnalytics(results,analyticsData)}</section></main></div><div id="modal-root"></div>`;
+  app.innerHTML=`<div class="dashboard-shell"><aside class="sidebar">${brand()}<div class="side-label">WORKSPACE</div><button class="side-link ${tab==='quizzes'?'active':''}" data-tab="quizzes"><span>▦</span> My quizzes</button><button class="side-link ${tab==='rooms'?'active':''}" data-tab="rooms"><span>⌁</span> New tournament</button><button class="side-link ${tab==='analytics'?'active':''}" data-tab="analytics"><span>◔</span> Learning results</button><div class="sidebar-bottom"><button class="side-link" data-action="accessibility"><span>⚙</span> Display settings</button><div class="host-profile"><div class="profile-avatar">${esc((host.displayName||host.email||'H')[0].toUpperCase())}</div><div><b>${esc(host.displayName||'Host')}</b><small>${esc(host.email||'')}</small></div><button class="icon-button" aria-label="Sign out" title="Sign out" data-action="logout">↗</button></div></div></aside><main class="dash-main"><header class="dash-header"><div><div class="eyebrow">${tab==='rooms'?'TOURNAMENT SETUP':tab==='analytics'?'CLASSROOM INSIGHTS':'YOUR TEACHING HUB'}</div><h1>${tab==='rooms'?'Set up a new tournament':tab==='analytics'?'Learning results':'Good day, '+esc((host.displayName||'Teacher').split(' ')[0])+' ✦'}</h1></div><div class="header-actions"><button class="btn btn-quiet" data-action="logout">Sign out</button><a class="btn btn-outline" href="/practice">Practice vs bot</a>${tab==='quizzes'?'<button class="btn btn-primary" data-action="new-quiz">＋ New quiz</button>':''}</div></header>${rooms?.length?`<section class="active-rooms panel"><div class="panel-heading"><div><div class="eyebrow">ROOMS YOU CAN REJOIN</div><h2>Live tournaments</h2></div></div><div class="active-room-list">${rooms.map(room=>`<div class="active-room-row"><div><b>${esc(room.quizTitle)} · ${esc(room.roomCode)}</b><small>${room.connectedCount} connected · ${room.playerCount} total · ${esc(room.status)}</small></div><button class="btn btn-outline btn-small" data-action="open-room" data-id="${esc(room.publicId)}">Open host controls →</button></div>`).join('')}</div></section>`:''}<section id="dash-content">${tab==='quizzes'?renderQuizLibrary(quizCache):tab==='rooms'?renderRoomSetup(quizCache):renderAnalytics(results,analyticsData)}</section></main></div><div id="modal-root"></div>`;
   bindDashboard(tab,results);
 }
 function renderQuizLibrary(quizzes){
@@ -277,19 +281,40 @@ function renderPlayerWaiting(){
   $('[data-action="watch-live"]')?.addEventListener('click',()=>showSpectator(playerPublicId));
 }
 
-function connectSocket(playerToken=null){
+function renderPractice(){
+  showPracticePanel('Connecting to the practice arena…');
+  connectSocket(null,{practice:true});
+}
+function showPracticePanel(message, retry=false){
+  currentView='practice';
+  app.innerHTML=`<main class="player-waiting"><header>${brand()}</header><section class="waiting-card"><h1>Practice vs bot</h1><p role="status">${esc(message)}</p>${retry?'<button class="btn btn-primary" id="practice-retry">Play again</button>':''}<a class="btn btn-quiet" href="/" data-nav="/">Back to home</a></section></main>`;
+  $('#practice-retry')?.addEventListener('click',renderPractice);
+}
+function connectSocket(playerToken=null,{practice=false}={}){
   disconnectSocket();socket=io({transports:['websocket','polling'],reconnection:true,reconnectionAttempts:Infinity,auth:playerToken?{token:playerToken}:undefined});
-  socket.on('connect',()=>{if(playerToken)socket.emit('player:attach',{token:playerToken});else if(activeRoom?.publicId&&host)socket.emit('host:attach',{publicId:activeRoom.publicId});});
-  socket.on('room:error',data=>{const box=$('#lobby-error')||$('.form-error');if(box)box.textContent=data.error;else toast(data.error,'error');});
+  socket.on('connect',()=>{
+    if(practice)socket.emit('practice:start');
+    else if(playerToken)socket.emit('player:attach',{token:playerToken});
+    else if(activeRoom?.publicId&&host)socket.emit('host:attach',{publicId:activeRoom.publicId});
+  });
+  socket.on('room:error',data=>{
+    if(practice){disconnectSocket();return showPracticePanel(data.error,true);}
+    const box=$('#lobby-error')||$('.form-error');if(box)box.textContent=data.error;else toast(data.error,'error');
+  });
   socket.on('room:lobby',room=>{updateLobby(room);if(currentView==='player-waiting')$('#waiting-bracket')&&( $('#waiting-bracket').innerHTML=renderBracket(bracketData));if(currentView==='spectator'){const round=$('#spectator-round');if(round)round.textContent=room.round||1;}});
   socket.on('player:ready',data=>{playerId=data.playerId;});
   socket.on('player:waiting',data=>{bracketData=data.bracket;renderPlayerWaiting();});
   socket.on('tournament:state',data=>{const oldRound=bracketData?.round;bracketData=data;if(currentView==='spectator'&&oldRound&&data.round>oldRound){for(const [id,preview] of previewState)if(preview.round<data.round)previewState.delete(id);featuredMatch=null;renderSpectatorCards();}if(currentView==='host-lobby')$('#bracket-content')&&($('#bracket-content').innerHTML=renderBracket(data));if(currentView==='player-waiting')$('#waiting-bracket')&&($('#waiting-bracket').innerHTML=renderBracket(data));if(currentView==='spectator'){const target=$('#spectator-bracket #bracket-content');if(target)target.innerHTML=renderBracket(data);const round=$('#spectator-round');if(round)round.textContent=data.round||1;}});
   socket.on('game:question',data=>{questionData=data;});
   socket.on('game:state',state=>{
-    if(state.matchId!==activeMatchId){$('.match-overlay')?.remove();questionData=null;}
-    if(!arena){renderGame();}
-    gameState=state;activeMatchId=state.matchId;arena?.setState(state);questionData=state.question||questionData;updateGameHud(state);
+    if(state.matchId!==activeMatchId)$('.match-overlay')?.remove();
+    if(!arena)renderGame(practice);
+    gameState=state;activeMatchId=state.matchId;arena.setState(state);
+  });
+  socket.on('practice:complete',({correct,total})=>{
+    if(!practice)return;
+    disconnectSocket();
+    showPracticePanel(`You answered ${correct} of ${total} questions correctly.`,true);
   });
   socket.on('game:locked',()=>toast('Answer locked. Nice move.','success'));
   socket.on('game:damage',data=>toast(`−${data.amount} HP`,'error'));
@@ -301,12 +326,14 @@ function connectSocket(playerToken=null){
   socket.on('room:removed',data=>{if(playerPublicId)localStorage.removeItem(`qba-player:${playerPublicId}`);localStorage.removeItem('qba:last-player');disconnectSocket();renderLanding();toast(data.reason,'error');});
   socket.on('battle:preview',preview=>{const previous=previewState.get(preview.matchId);previewState.set(preview.matchId,{...preview,winnerId:preview.winnerId||previous?.winnerId||null});if(currentView==='spectator')renderSpectatorCards();});
   socket.on('spectator:snapshots',snapshots=>{for(const s of snapshots)previewState.set(s.matchId,s);if(currentView==='spectator')renderSpectatorCards();});
-  socket.on('disconnect',()=>{if(currentView.startsWith('player'))toast('Connection interrupted. Reconnecting…','error');});
+  socket.on('disconnect',()=>{if(practice||currentView.startsWith('player')||currentView==='game')toast('Connection interrupted. Reconnecting…','error');});
 }
-function disconnectSocket(){if(socket){socket.removeAllListeners();socket.disconnect();socket=null;}if(arena){arena.destroy();arena=null;}gameState=null;activeMatchId=null;}
-function renderGame(){
-  currentView='game';history.replaceState({},'','/game');
-  app.innerHTML=`<main class="game-screen"><header class="game-top"><div class="brand"><span class="brand-icon">Q<span>✦</span></span><span>QUIZ BATTLE <b>ARENA</b></span></div><div class="game-status"><span class="live-dot"></span> LIVE MATCH <b id="game-round">ROUND 1</b></div><button class="icon-button" data-action="game-help" title="Controls">?</button></header><section class="game-layout"><div class="game-hud"><div class="question-progress"><span id="question-index">QUESTION 1 / 3</span><span id="phase-label">GET READY</span></div><h1 id="game-question">Prepare to move into an answer zone.</h1><img id="question-image" class="question-image hidden" alt="Question illustration"><p id="game-subtitle">Stand in a zone for 0.75 seconds to lock in your answer.</p><div class="countdown-row"><div class="countdown-track"><span id="countdown-fill"></span></div><b id="countdown">—</b></div></div><div class="arena-wrap"><div id="phaser-root"></div><div class="arena-label">SURVIVAL ARENA <span>960 × 540</span></div><div class="virtual-joystick" id="move-joystick" role="application" aria-label="Touch joystick for movement"><span class="joystick-caption">MOVE</span><div class="joystick-base"><div class="joystick-knob"></div></div></div><div class="touch-controls"><button class="touch-button dash-button" id="dash-button" aria-label="Dash, keyboard Space"><span>⇧</span><small id="dash-label">DASH</small></button><button class="touch-button ability-button" id="ability-button" aria-label="Shield, keyboard E"><span>◉</span><small id="ability-label">SHIELD</small></button></div><div class="move-hint">WASD / ARROWS <span>·</span> MOVE <span>·</span> SPACE DASH</div></div><div class="answers-grid" id="answers-grid"></div><div class="game-note"><span>⚡</span><span>Your rival stays visible while moving. Anti-copy softens their position near answer zones and hides it after they lock.</span></div></section></main>`;
+function disconnectSocket(){if(socket){socket.removeAllListeners();socket.disconnect();socket=null;}if(arena){arena.destroy();arena=null;}gameState=null;activeMatchId=null;questionData=null;}
+function renderGame(practice){
+  currentView=practice?'practice-game':'game';
+  if(!practice)history.replaceState({},'','/game');
+  hudPhaseKey=null;hudQuestion=null;
+  app.innerHTML=`<main class="game-screen"><header class="game-top">${practice?brand():'<div class="brand"><span class="brand-icon">Q<span>✦</span></span><span>QUIZ BATTLE <b>ARENA</b></span></div>'}<div class="game-status"><span class="live-dot"></span> ${practice?'PRACTICE VS BOT':'LIVE MATCH'} <b id="game-round">ROUND 1</b></div><button class="icon-button" data-action="game-help" title="Controls">?</button></header><section class="game-layout"><div class="game-hud"><div class="question-progress"><span id="question-index">QUESTION 1 / 3</span><span id="phase-label">GET READY</span></div><h1 id="game-question">Prepare to move into an answer zone.</h1><img id="question-image" class="question-image hidden" alt="Question illustration"><p id="game-subtitle">Stand in a zone for 0.75 seconds to lock in your answer.</p><div class="countdown-row"><div class="countdown-track"><span id="countdown-fill"></span></div><b id="countdown">—</b></div></div><div class="arena-stage"><div class="arena-wrap"><div id="phaser-root"></div></div><div class="arena-controls"><div class="virtual-joystick" id="move-joystick" role="application" aria-label="Touch joystick for movement"><span class="joystick-caption">MOVE</span><div class="joystick-base"><div class="joystick-knob"></div></div></div><div class="touch-controls"><button class="touch-button dash-button" id="dash-button" aria-label="Dash, keyboard Space"><span>⇧</span><small id="dash-label">DASH</small></button><button class="touch-button ability-button" id="ability-button" aria-label="Shield, keyboard E"><span>◉</span><small id="ability-label">SHIELD</small></button></div><div class="move-hint">WASD / ARROWS <span>·</span> MOVE <span>·</span> SPACE DASH <span>·</span> E SHIELD</div></div></div><div class="answers-grid" id="answers-grid"></div><div class="game-note"><span>⚡</span><span>Your rival stays visible while moving. Anti-copy softens their position near answer zones and hides it after they lock.</span></div></section></main>`;
   arena=startArena($('#phaser-root'),socket,{hud:updateGameHud});
   bindVirtualJoystick();
   $('#dash-button').addEventListener('pointerdown',e=>{e.preventDefault();pressDash();});$('#ability-button').addEventListener('pointerdown',e=>{e.preventDefault();pressAbility();});
@@ -324,32 +351,50 @@ function bindVirtualJoystick(){
   };
   const release=e=>{
     if(e.pointerId!==pointerId)return;
-    pointerId=null;window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',release);window.removeEventListener('pointercancel',release);resetMoveInput();stick.classList.remove('active');knob.style.transform='translate(-50%,-50%)';
+    pointerId=null;resetMoveInput();stick.classList.remove('active');knob.style.transform='translate(-50%,-50%)';
   };
   stick.addEventListener('pointerdown',e=>{
     if(pointerId!==null)return;
     e.preventDefault();pointerId=e.pointerId;stick.classList.add('active');
     try{stick.setPointerCapture(e.pointerId);}catch{}
-    window.addEventListener('pointermove',move);window.addEventListener('pointerup',release);window.addEventListener('pointercancel',release);
     move(e);
   });
+  stick.addEventListener('pointermove',move);
+  stick.addEventListener('pointerup',release);
+  stick.addEventListener('pointercancel',release);
+  stick.addEventListener('lostpointercapture',release);
 }
 function updateGameHud(state,remaining){
   if(!$('#game-question'))return;
-  const q=state.question?{...(questionData||{}),...state.question}:questionData;const idx=$('#question-index');if(idx)idx.textContent=`QUESTION ${state.questionNumber||q?.number||1} / ${state.total||q?.total||3}`;
-  $('#game-round').textContent=`ROUND ${state.round||1}`;
-  const phaseNames={PREPARE:'GET READY',READING:'READ THE QUESTION',ACTIVE:'MOVE TO ANSWER',ANSWER_LOCK:'LOCKING IN',FEEDBACK:'ANSWER REVEALED',COMPLETE:'MATCH OVER'};
-  $('#phase-label').textContent=phaseNames[state.phase]||state.phase;
-  if(q?.question)$('#game-question').textContent=q.question;
-  const questionImage=$('#question-image');if(questionImage){if(q?.image){questionImage.src=q.image;questionImage.classList.remove('hidden');}else{questionImage.removeAttribute('src');questionImage.classList.add('hidden');}}
-  const feedback=state.feedback;
-  $('#game-subtitle').textContent=feedback?`${feedback.explanation||'Answer revealed.'} · Correct answer: ${'ABCD'[feedback.correctAnswerIndex]}`:state.phase==='ACTIVE'?'Move into a glowing answer zone and stay there for 0.75 seconds.':state.phase==='READING'?'Take a moment to read. Hazards activate when the timer starts.':'Stand inside your choice for 0.75 seconds to lock it in.';
-  const answers=q?.answers||[];$('#answers-grid').innerHTML=answers.map((a,i)=>`<div class="game-answer answer-${i} ${feedback&&feedback.correctAnswerIndex===i?'revealed-correct':''}"><b>${'ABCD'[i]}</b><span>${esc(a)}</span>${feedback&&feedback.correctAnswerIndex===i?'<em>✓ CORRECT</em>':''}</div>`).join('');
+  const question = questionData?.matchId===state.matchId && questionData.number===state.questionNumber ? questionData : null;
+  const phaseKey = `${state.matchId}:${state.questionNumber}:${state.phase}`;
+  if(hudPhaseKey!==phaseKey || hudQuestion!==question){
+    hudPhaseKey=phaseKey;hudQuestion=question;
+    renderQuestionHud(state,question||state.question);
+  }
   const ms=remaining??Math.max(0,state.endsAt-Date.now());$('#countdown').textContent=state.phase==='FEEDBACK'?'REVEAL':state.phase==='COMPLETE'?'DONE':fmtTime(ms);
-  const pct=state.phase==='ACTIVE'?Math.max(0,Math.min(100,ms/((state.question?.timeLimit||25)*1000)*100)):state.phase==='READING'?Math.max(0,Math.min(100,ms/((questionData?.readingSeconds||3)*1000)*100)):state.phase==='FEEDBACK'?100:0;
+  const duration=state.phase==='READING'?(question?.readingSeconds??3):(state.question?.timeLimit||25);
+  const progress=Math.min(100,ms/(Math.max(1,duration)*1000)*100);
+  const pct=state.phase==='ACTIVE'||state.phase==='READING'?progress:state.phase==='FEEDBACK'?100:0;
   $('#countdown-fill').style.width=`${pct}%`;$('#countdown-fill').classList.toggle('urgent',pct<25&&state.phase==='ACTIVE');
   const self=state.self;if(self&&self.hp<35)$('#game-question').classList.add('low-health');else $('#game-question').classList.remove('low-health');
   if(self){const canAct=state.phase==='ACTIVE'&&!self.locked;const dash=$('#dash-button'),shield=$('#ability-button');if(dash){dash.disabled=!canAct||!self.dashReady;dash.classList.toggle('is-active',Boolean(self.dashing));$('#dash-label').textContent=self.dashReady?'DASH':`${Math.ceil((self.dashCooldownMs||0)/1000)}s`;}if(shield){shield.disabled=!canAct||!self.abilityReady;shield.classList.toggle('is-active',Boolean(self.shielded));$('#ability-label').textContent=self.shielded?'ACTIVE':self.abilityReady?'SHIELD':`${Math.ceil((self.abilityCooldownMs||0)/1000)}s`;}}
+}
+function renderQuestionHud(state,question){
+  $('#question-index').textContent=`QUESTION ${state.questionNumber} / ${state.total}`;
+  $('#game-round').textContent=`ROUND ${state.round}`;
+  const phaseNames={PREPARE:'GET READY',READING:'READ THE QUESTION',ACTIVE:'MOVE TO ANSWER',ANSWER_LOCK:'LOCKING IN',FEEDBACK:'ANSWER REVEALED',COMPLETE:'MATCH OVER'};
+  $('#phase-label').textContent=phaseNames[state.phase]||state.phase;
+  $('#game-question').textContent=question?.question||'Prepare to move into an answer zone.';
+  const image=$('#question-image');
+  if(question?.image)image.src=question.image;else image.removeAttribute('src');
+  image.classList.toggle('hidden',!question?.image);
+  const feedback=state.feedback;
+  $('#game-subtitle').textContent=feedback?`${feedback.explanation||'Answer revealed.'} · Correct answer: ${'ABCD'[feedback.correctAnswerIndex]}`:state.phase==='ACTIVE'?'Move into a glowing answer zone and stay there for 0.75 seconds.':state.phase==='READING'?'Take a moment to read. Hazards activate when the timer starts.':'Stand inside your choice for 0.75 seconds to lock it in.';
+  $('#answers-grid').innerHTML=(question?.answers||[]).map((answer,i)=>{
+    const correct=feedback?.correctAnswerIndex===i;
+    return `<div class="game-answer answer-${i} ${correct?'revealed-correct':''}"><b>${'ABCD'[i]}</b><span>${esc(answer)}</span>${correct?'<em>✓ CORRECT</em>':''}</div>`;
+  }).join('');
 }
 function showMatchResult(result){
   const winner=result.players.find(p=>p.id===result.winnerId);
@@ -365,7 +410,7 @@ function showChampion(results){
   $('[data-action="champion-dashboard"]').onclick=()=>{disconnectSocket();history.pushState({},'','/');renderDashboard('quizzes');};$('[data-action="champion-results"]').onclick=()=>{disconnectSocket();history.pushState({},'','/');renderDashboard('analytics');};
 }
 function showHelp(){
-  const root=document.createElement('div');root.className='preview-backdrop';root.innerHTML=`<section class="help-modal"><button class="icon-button close-help">×</button><div class="eyebrow">HOW TO PLAY</div><h2>Move to answer.</h2><p>Use <b>WASD</b> or the arrow keys to move. On mobile, hold the joystick at the lower left of the arena.</p><p>Reach the glowing zone with the letter for your answer, then stay inside for 0.75 seconds to lock it. You cannot change a locked answer.</p><p><b>Space</b> or the DASH button gives you a short burst. <b>E</b> or SHIELD adds a brief protection effect.</p><button class="btn btn-primary btn-full close-help">Got it</button></section>`;document.body.append(root);$$('.close-help',root).forEach(b=>b.onclick=()=>root.remove());
+  const root=document.createElement('div');root.className='preview-backdrop';root.innerHTML=`<section class="help-modal"><button class="icon-button close-help">×</button><div class="eyebrow">HOW TO PLAY</div><h2>Move to answer.</h2><p>Use <b>WASD</b> or the arrow keys to move. On mobile, hold the joystick below the arena.</p><p>Reach the glowing zone with the letter for your answer, then stay inside for 0.75 seconds to lock it. You cannot change a locked answer.</p><p><b>Space</b> or the DASH button gives you a short burst. <b>E</b> or SHIELD adds a brief protection effect.</p><button class="btn btn-primary btn-full close-help">Got it</button></section>`;document.body.append(root);$$('.close-help',root).forEach(b=>b.onclick=()=>root.remove());
 }
 
 function showSpectator(publicId=activeRoom?.publicId){
@@ -393,7 +438,7 @@ function renderPreviewArena(preview,enemies,players){
 }
 
 function renderAccessibility(){
-  const settings=JSON.parse(localStorage.getItem('qba-accessibility')||'{}');const modal=document.createElement('div');modal.className='preview-backdrop';modal.innerHTML=`<section class="help-modal"><button class="icon-button close-access">×</button><div class="eyebrow">DISPLAY SETTINGS</div><h2>Make the arena yours.</h2><label class="check-row"><input type="checkbox" name="highContrast" ${settings.highContrast?'checked':''}><span><b>High contrast</b><small>Increase interface contrast.</small></span></label><label class="check-row"><input type="checkbox" name="reducedMotion" ${settings.reducedMotion?'checked':''}><span><b>Reduce motion</b><small>Limit animation and transitions.</small></span></label><label class="check-row"><input type="checkbox" name="largeText" ${settings.largeText?'checked':''}><span><b>Larger text</b><small>Increase text size across the dashboard.</small></span></label><button class="btn btn-primary btn-full" data-action="save-access">Save preferences</button></section>`;document.body.append(modal);modal.querySelectorAll('.close-access').forEach(b=>b.onclick=()=>modal.remove());modal.querySelector('[data-action="save-access"]').onclick=()=>{const value=Object.fromEntries(new FormData(modal.querySelector('section')).entries());value.highContrast=modal.querySelector('[name="highContrast"]').checked;value.reducedMotion=modal.querySelector('[name="reducedMotion"]').checked;value.largeText=modal.querySelector('[name="largeText"]').checked;localStorage.setItem('qba-accessibility',JSON.stringify(value));document.documentElement.classList.toggle('high-contrast',value.highContrast);document.documentElement.classList.toggle('reduced-motion',value.reducedMotion);document.documentElement.classList.toggle('large-text',value.largeText);modal.remove();toast('Display preferences saved.');};
+  const settings=JSON.parse(localStorage.getItem('qba-accessibility')||'{}');const modal=document.createElement('div');modal.className='preview-backdrop';modal.innerHTML=`<form class="help-modal"><button type="button" class="icon-button close-access">×</button><div class="eyebrow">DISPLAY SETTINGS</div><h2>Make the arena yours.</h2><label class="check-row"><input type="checkbox" name="highContrast" ${settings.highContrast?'checked':''}><span><b>High contrast</b><small>Increase interface contrast.</small></span></label><label class="check-row"><input type="checkbox" name="reducedMotion" ${settings.reducedMotion?'checked':''}><span><b>Reduce motion</b><small>Limit animation and transitions.</small></span></label><label class="check-row"><input type="checkbox" name="largeText" ${settings.largeText?'checked':''}><span><b>Larger text</b><small>Increase text size across the dashboard.</small></span></label><button type="submit" class="btn btn-primary btn-full" data-action="save-access">Save preferences</button></form>`;document.body.append(modal);modal.querySelectorAll('.close-access').forEach(b=>b.onclick=()=>modal.remove());modal.querySelector('form').addEventListener('submit',e=>{e.preventDefault();const value=displayPreferencesFromFormData(new FormData(e.currentTarget));localStorage.setItem('qba-accessibility',JSON.stringify(value));document.documentElement.classList.toggle('high-contrast',value.highContrast);document.documentElement.classList.toggle('reduced-motion',value.reducedMotion);document.documentElement.classList.toggle('large-text',value.largeText);modal.remove();toast('Display preferences saved.');});
 }
 
 document.addEventListener('click',async e=>{

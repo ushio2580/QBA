@@ -42,9 +42,12 @@ const HOST = process.env.HOST || '0.0.0.0';
 const COOKIE = 'qba_session';
 const SESSION_MS = 14 * 24 * 60 * 60 * 1000;
 const tournaments = new Map();
+const practices = new Map();
 const playerTokenIndex = new Map();
 const socketInputTimes = new Map();
 const socketActionTimes = new Map();
+const arenaSpawns = [{ x: 250, y: 270 }, { x: 710, y: 270 }];
+const zoneOffsets = [{ x: 165, y: 0 }, { x: 0, y: 145 }, { x: -165, y: 0 }, { x: 0, y: -145 }];
 
 const sha = value => createHmac('sha256',SESSION_SECRET).update(value).digest('hex');
 const parseCookies = request => Object.fromEntries((request.headers.cookie || '').split(';').map(s => s.trim()).filter(Boolean).map(s => {
@@ -89,11 +92,11 @@ function sameOrigin(req, res, next) {
   }
   next();
 }
-function originAllowed(origin){
+function originAllowed(origin, host){
   if(!origin)return true;
   try{
     const parsed=new URL(origin);const configured=process.env.PUBLIC_BASE_URL?new URL(process.env.PUBLIC_BASE_URL).origin:null;
-    if(configured&&parsed.origin===configured)return true;
+    if(parsed.host===host||parsed.origin===configured)return true;
     if(process.env.NODE_ENV==='production')return false;
     if(parsed.port!=='5173'&&parsed.port!=='5174')return false;
     return parsed.hostname==='localhost'||parsed.hostname==='127.0.0.1'||parsed.hostname==='::1'||/^10\./.test(parsed.hostname)||/^192\.168\./.test(parsed.hostname)||/^172\.(1[6-9]|2\d|3[01])\./.test(parsed.hostname);
@@ -413,8 +416,44 @@ const socketCookieHost = socket => {
   const row = db.prepare(`SELECT h.id,h.email,h.display_name FROM sessions s JOIN hosts h ON h.id=s.host_id WHERE s.token_hash=? AND s.expires_at>?`).get(sha(token), now());
   return row || null;
 };
+function controlledMatch(socket) {
+  const { role, publicId, playerId, hostId } = socket.data;
+  const t = role === 'practice' ? practices.get(hostId) : role === 'player' ? tournaments.get(publicId) : null;
+  const player = t?.players.get(playerId);
+  if (player?.socketId !== socket.id) return {};
+  return { t, player, game: t.matchById.get(player.matchId) };
+}
 io.on('connection', socket => {
+  socket.on('practice:start', () => {
+    if (socket.data.role) return;
+    // WebSocket connections are not subject to the browser's CORS policy.
+    const { origin, host: requestHost } = socket.handshake.headers;
+    if (!originAllowed(origin, requestHost)) return socket.emit('room:error', { error: 'Request origin is not allowed.' });
+    const host = socketCookieHost(socket);
+    if (!host) return socket.emit('room:error', { error: 'Sign in as a host to start practice.' });
+    if (practices.has(host.id)) return socket.emit('room:error', { error: 'Close your other practice tab and try again.' });
+    const settings = normalizeSettings({ readingSeconds: 2, feedbackSeconds: 3 });
+    const players = new Map();
+    for (const nickname of ['You', 'Practice Bot']) {
+      const id = randomUUID();
+      players.set(id, { id, nickname, correct: 0, incorrect: 0, unanswered: 0, streak: 0, responseTotal: 0, attempts: [] });
+    }
+    const [human, bot] = players.values();
+    human.socketId = socket.id;
+    const t = { id: socket.id, settings, players, practiceBotId: bot.id, matchById: new Map() };
+    const questions = seedTemplate.questions.slice(0, settings.questionsPerMatch)
+      .map((question, index) => validateQuestion({ ...question, id: `practice-${index + 1}`, timeLimit: 15 }).value);
+    const game = newGame(t, { id: randomUUID(), round: 1, players: [human.id, bot.id] }, questions);
+    for (const player of players.values()) player.matchId = game.id;
+    t.matchById.set(game.id, game);
+    practices.set(host.id, t);
+    socket.data.role = 'practice';
+    socket.data.hostId = host.id;
+    socket.data.playerId = human.id;
+    publishOne(t, game, human);
+  });
   socket.on('host:attach', ({ publicId } = {}) => {
+    if (socket.data.role === 'practice') return;
     const host = socketCookieHost(socket);
     const t = tournaments.get(String(publicId || ''));
     if (!host || !t || t.hostId !== host.id) return socket.emit('room:error', { error: 'Host authorization failed.' });
@@ -425,6 +464,7 @@ io.on('connection', socket => {
     emitHostSnapshots(t, socket);
   });
   socket.on('player:attach', ({ token } = {}) => {
+    if (socket.data.role === 'practice') return;
     const record = playerTokenIndex.get(sha(String(token || '')));
     const t = record && tournaments.get(record.publicId);
     const player = t?.players.get(record.playerId);
@@ -439,6 +479,7 @@ io.on('connection', socket => {
     io.to(t.id).emit('player:connection', { playerId: player.id, connected: true });
   });
   socket.on('spectator:attach', ({ publicId } = {}) => {
+    if (socket.data.role === 'practice') return;
     const t = tournaments.get(String(publicId || ''));
     if (!t || !t.settings.allowSpectators) return socket.emit('room:error', { error: 'Spectating is not enabled for this room.' });
     if(t.hostSocket===socket.id)t.hostSocket=null;
@@ -446,11 +487,7 @@ io.on('connection', socket => {
     socket.emit('room:lobby', lobbyView(t)); socket.emit('tournament:state', bracketView(t)); emitHostSnapshots(t, socket);
   });
   socket.on('game:input', input => {
-    const d = socket.data;
-    if (d.role !== 'player') return;
-    const t = tournaments.get(d.publicId);
-    const player = t?.players.get(d.playerId);
-    const game = t?.matchById.get(player?.matchId);
+    const { player, game } = controlledMatch(socket);
     if (!player || !game || game.status !== 'active' || game.phase !== 'ACTIVE') return;
     const stamp = socketInputTimes.get(socket.id) || [];
     const cutoff = now() - 1000;
@@ -464,17 +501,14 @@ io.on('connection', socket => {
     player.input = { x: Math.max(-1, Math.min(1, x)), y: Math.max(-1, Math.min(1, y)), dash: input?.dash === true, ability: input?.ability === true, seq };
   });
   socket.on('game:action', ({ type } = {}) => {
-    const d = socket.data;
-    if (d.role !== 'player' || !['dash', 'shield'].includes(type)) return;
+    if (!['dash', 'shield'].includes(type)) return;
+    const { t, player, game } = controlledMatch(socket);
+    const state = game?.players.get(player?.id);
+    if (!state || game.status !== 'active' || game.phase !== 'ACTIVE' || !state.alive || state.lockedAnswer !== null) return;
     const cutoff = now() - 1000;
     const recent = (socketActionTimes.get(socket.id) || []).filter(stamp => stamp > cutoff);
     if (recent.length >= 6) return;
     recent.push(now()); socketActionTimes.set(socket.id, recent);
-    const t = tournaments.get(d.publicId);
-    const player = t?.players.get(d.playerId);
-    const game = t?.matchById.get(player?.matchId);
-    const state = game?.players.get(d.playerId);
-    if (!player || !game || !state || game.status !== 'active' || game.phase !== 'ACTIVE' || !state.alive || state.lockedAnswer !== null) return;
     const current = now();
     if (type === 'dash') {
       if (current < state.dashUntil) return socket.emit('game:action:rejected', { type, message: 'Dash is recharging.' });
@@ -539,6 +573,7 @@ io.on('connection', socket => {
     socketInputTimes.delete(socket.id);
     socketActionTimes.delete(socket.id);
     const d = socket.data;
+    if (d.role === 'practice' && practices.get(d.hostId)?.id === socket.id) practices.delete(d.hostId);
     const t = tournaments.get(d.publicId);
     if (d.role === 'host' && t?.hostSocket === socket.id) t.hostSocket = null;
     if (d.role === 'player' && t) {
@@ -605,10 +640,9 @@ function newGame(t, bracketMatch, questions) {
     players: new Map(), enemies: [], hazards: [], zoneMap:new Map(), nextEnemyAt: now() + t.settings.enemySpawnMs, nextSnapshotAt: 0,
     settings: t.settings, feedback: null, suddenDeaths: 0
   };
-  const starts = [{ x: 250, y: 270 }, { x: 710, y: 270 }];
   for (let i = 0; i < 2; i++) {
     const p = t.players.get(game.playerIds[i]);
-    game.players.set(p.id, { x: starts[i].x, y: starts[i].y, hp: t.settings.startingHp, maxHp: t.settings.startingHp, correct: 0, incorrect: 0, unanswered: 0, responseTotal: 0, streak: 0, damageTaken: 0, alive: true, zoneSince: null, lockedAnswer: null, invulnerableUntil: 0, nextDamageAt: 0, dashUntil: 0, abilityCooldownUntil: 0, shieldUntil: 0, speedUntil: 0 });
+    game.players.set(p.id, { ...arenaSpawns[i], hp: t.settings.startingHp, maxHp: t.settings.startingHp, correct: 0, incorrect: 0, unanswered: 0, responseTotal: 0, streak: 0, damageTaken: 0, alive: true, zoneSince: null, lockedAnswer: null, invulnerableUntil: 0, nextDamageAt: 0, dashUntil: 0, abilityCooldownUntil: 0, shieldUntil: 0, speedUntil: 0 });
   }
   return game;
 }
@@ -618,17 +652,20 @@ function setQuestion(game, t) {
   game.answerStartedAt = 0; game.endsAt = now() + t.settings.readingSeconds * 1000;
   game.zoneMap = new Map();
   game.hazards = [{x:150,y:150},{x:810,y:390},{x:150,y:390},{x:810,y:150}].map((h,i)=>({...h,id:`spike-${i}`,epoch:now()+t.settings.readingSeconds*1000+800,hitAt:{}}));
-  for (const playerId of game.playerIds) {
-    const angles = [0, Math.PI / 2, Math.PI, Math.PI * 1.5].sort(() => Math.random() - 0.5);
-    const centerX=game.players.get(playerId).x;
-    const map = q.answers.map((_a, i) => ({ x: Math.round(centerX + Math.cos(angles[i]) * 165), y: Math.round(270 + Math.sin(angles[i]) * 145), letter: 'ABCD'[i], index: i }));
+  for (const [slot, playerId] of game.playerIds.entries()) {
+    const spawn = arenaSpawns[slot];
+    const offsets = [...zoneOffsets];
+    for (let i = offsets.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [offsets[i], offsets[j]] = [offsets[j], offsets[i]];
+    }
+    const map = q.answers.map((_answer, i) => ({ x: spawn.x + offsets[i].x, y: spawn.y + offsets[i].y, letter: 'ABCD'[i], index: i }));
     game.zoneMap.set(playerId, map);
-    const state = game.players.get(playerId); state.lockedAnswer = null; state.zoneSince = null;
-    const player = t.players.get(playerId); if (player) player.input = { x: 0, y: 0, dash: false, ability: false };
-  }
-  for (const pid of game.playerIds) {
-    const p = t.players.get(pid);
-    if (p?.socketId) io.to(p.socketId).emit('game:question', publicQuestion(q, t.settings, game.questionIndex + 1, game.questions.length, (game.zoneMap.get(pid) || []).map(z => ({ letter: z.letter, x: z.x, y: z.y }))));
+    const state = game.players.get(playerId);
+    Object.assign(state, spawn, { lockedAnswer: null, zoneSince: null, invulnerableUntil: 0 });
+    const player = t.players.get(playerId);
+    player.input = { x: 0, y: 0 };
+    publishQuestion(t, game, player);
   }
   publishGame(t, game);
 }
@@ -651,6 +688,7 @@ function tickGame(t, game, dt) {
     publishGame(t, game);
   }
   if (game.phase === 'ACTIVE') {
+    if (t.practiceBotId) steerPracticeBot(t, game, current);
     movePlayers(t, game, dt, current);
     moveHazards(t, game, current);
     moveEnemies(t, game, dt, current);
@@ -666,6 +704,16 @@ function tickGame(t, game, dt) {
   if (game.phase === 'ANSWER_LOCK' && current >= game.endsAt) resolveQuestion(t, game);
   if (game.phase === 'FEEDBACK' && current >= game.endsAt) continueAfterFeedback(t, game);
   if (current >= game.nextSnapshotAt && game.status === 'active') { game.nextSnapshotAt = current + 50; publishGame(t, game); }
+}
+function steerPracticeBot(t, game, current) {
+  if (current - game.answerStartedAt < 1400) return;
+  const bot = t.players.get(t.practiceBotId);
+  const state = game.players.get(bot.id);
+  const zones = game.zoneMap.get(bot.id);
+  const target = zones[game.questionIndex % zones.length];
+  const dx = target.x - state.x, dy = target.y - state.y;
+  const scale = Math.max(32, Math.hypot(dx, dy));
+  bot.input = { x: dx / scale, y: dy / scale };
 }
 function movePlayers(t, game, dt, current) {
   for (const [id, s] of game.players) {
@@ -749,7 +797,7 @@ function resolveQuestion(t, game) {
     if (s.hp <= 0) s.alive = false;
     const record = { questionId: q.id, correct: Boolean(correct), responseMs, round: game.round };
     p.attempts.push(record);
-    db.prepare('INSERT INTO question_attempts (id,tournament_id,player_id,question_id,correct,answered,response_ms,round_number) VALUES (?,?,?,?,?,?,?,?)')
+    if (!t.practiceBotId) db.prepare('INSERT INTO question_attempts (id,tournament_id,player_id,question_id,correct,answered,response_ms,round_number) VALUES (?,?,?,?,?,?,?,?)')
       .run(randomUUID(), t.id, id, q.id, correct ? 1 : 0, answered ? 1 : 0, responseMs, game.round);
     outcome.push({ playerId: id, correct: Boolean(correct), answered, hp: s.hp, correctCount: s.correct, selected: game.settings.antiCopy ? undefined : selected });
   }
@@ -760,6 +808,15 @@ function continueAfterFeedback(t, game) {
   const [a,b] = game.playerIds.map(id => game.players.get(id));
   const contender = [a,b].filter(Boolean);
   if (contender.some(p => !p.alive) || game.questionIndex + 1 >= game.questions.length) {
+    if (t.practiceBotId) {
+      game.status = 'complete';
+      const socket = io.sockets.sockets.get(t.id);
+      if (socket) {
+        practices.delete(socket.data.hostId);
+        socket.emit('practice:complete', { correct: a.correct, total: game.questionIndex + 1 });
+      }
+      return;
+    }
     let cmp = comparePlayers(a, b);
     if (cmp === 0 && (a.alive === false || b.alive === false)) cmp = a.alive ? 1 : -1;
     if (cmp !== 0) return endMatch(t, game, cmp > 0 ? game.playerIds[0] : game.playerIds[1]);
@@ -773,6 +830,7 @@ function continueAfterFeedback(t, game) {
     game.questions.push(remaining[Math.floor(Math.random() * Math.max(remaining.length, 1))] || game.question);
   } else game.questionIndex++;
   game.phase = 'PREPARE'; game.endsAt = now() + 900; game.feedback = null;
+  game.question = null; game.zoneMap.clear();
   publishGame(t, game);
 }
 function endMatch(t, game, winnerId, note = '') {
@@ -836,15 +894,14 @@ function forfeitDisconnected(t, player) {
 }
 function sendPlayerGameState(t, player) {
   const game = t.matchById.get(player.matchId);
-  if (game) { socketEmitPlayer(player, 'game:question', game); publishOne(t, game, player); }
+  if (game) { publishQuestion(t, game, player); publishOne(t, game, player); }
   else if (t.status === 'active') io.to(player.socketId).emit('player:waiting', { round: t.round, bracket: bracketView(t) });
 }
-function socketEmitPlayer(player, event, game) {
-  if (!player.socketId) return;
-  if (event === 'game:question' && game.question) {
-    const t = [...tournaments.values()].find(x => x.players.get(player.id) === player);
-    if (t) io.to(player.socketId).emit(event, publicQuestion(game.question, t.settings, game.questionIndex + 1, game.questions.length, (game.zoneMap.get(player.id) || []).map(z => ({ letter:z.letter,x:z.x,y:z.y }))));
-  }
+function publishQuestion(t, game, player) {
+  if (!player.socketId || !game.question) return;
+  const zones = game.zoneMap.get(player.id).map(({ letter, x, y }) => ({ letter, x, y }));
+  const question = publicQuestion(game.question, t.settings, game.questionIndex + 1, game.questions.length, zones);
+  io.to(player.socketId).emit('game:question', { ...question, matchId: game.id });
 }
 function gamePublicState(t, game, forPlayerId = null) {
   const current = now();
@@ -866,7 +923,7 @@ function gamePublicState(t, game, forPlayerId = null) {
   return { matchId:game.id,round:game.round,phase:game.phase,endsAt:game.endsAt,questionNumber:game.questionIndex+1,total:game.questions.length,
     world:{width:960,height:540},players,enemies:game.enemies.map(e => ({id:e.id,x:Math.round(e.x),y:Math.round(e.y)})),hazards,zones,
     feedback:game.feedback,question:game.question ? {question:game.question.question,answers:[...game.question.answers],timeLimit:game.question.timeLimit} : null,
-    self:{id:forPlayerId,x:self?.x,y:self?.y,hp:self?.hp,maxHp:self?.maxHp,correct:self?.correct,locked:self?.lockedAnswer!==null,alive:self?.alive,
+    self:{id:forPlayerId,x:self?.x,y:self?.y,hp:self?.hp,maxHp:self?.maxHp,correct:self?.correct,locked:Boolean(self && self.lockedAnswer!==null),alive:self?.alive,
       dashReady:current>=(self?.dashUntil||0),dashCooldownMs:Math.max(0,(self?.dashUntil||0)-current),
       abilityReady:current>=(self?.abilityCooldownUntil||0),abilityCooldownMs:Math.max(0,(self?.abilityCooldownUntil||0)-current),
       shielded:current<(self?.shieldUntil||0),shieldMs:Math.max(0,(self?.shieldUntil||0)-current),dashing:current<(self?.dashActiveUntil||0)} };
@@ -874,6 +931,7 @@ function gamePublicState(t, game, forPlayerId = null) {
 function publishOne(t, game, player) { if (player.socketId) io.to(player.socketId).emit('game:state', gamePublicState(t,game,player.id)); }
 function publishGame(t, game) {
   for (const id of game.playerIds) { const p=t.players.get(id); if (p?.socketId) publishOne(t,game,p); }
+  if (t.practiceBotId) return;
   if (now() >= (game.nextPreviewAt || 0)) {
     game.nextPreviewAt = now() + 500;
     const preview = { matchId:game.id,round:game.round,phase:game.phase,endsAt:game.endsAt,winnerId:game.winnerId||null,question:game.question?.question||null,players:game.playerIds.map(id=>{const p=t.players.get(id),s=game.players.get(id);return{id,nickname:p?.nickname,hp:s?.hp,maxHp:s?.maxHp,x:s?.x,y:s?.y,alive:s?.alive,correct:s?.correct,shielded:now()<(s?.shieldUntil||0),dashing:now()<(s?.dashActiveUntil||0)};}),enemies:game.enemies.map(e=>({x:e.x,y:e.y})),hazards:game.hazards.map(h=>{const phase=(now()-h.epoch+6500)%6500;return{x:h.x,y:h.y,warning:phase<1200,active:phase>=1200&&phase<3100};}) };
@@ -893,6 +951,9 @@ function bracketView(t) {
 }
 
 setInterval(() => {
+  for (const t of practices.values()) {
+    for (const game of t.matchById.values()) tickGame(t, game, 0.05);
+  }
   for (const t of tournaments.values()) {
     for (const [hash, id] of t.tokens) if (!t.players.has(id)) { t.tokens.delete(hash); playerTokenIndex.delete(hash); }
     if (t.status !== 'active' || t.paused) continue;

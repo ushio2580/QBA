@@ -9,6 +9,7 @@
     "server": "node backend/server.js",
     "build": "vite build",
     "start": "node backend/server.js",
+    "test:bots": "node --test test/multiplayer.integration.test.js",
     "test": "node --test",
     "db:seed": "node backend/seed.js"
   },

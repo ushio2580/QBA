@@ -53,6 +53,8 @@ The dependency manifest and lockfile (`package.json` and `package-lock.json`) ar
 
 For production-style local serving, run `npm run build` followed by `npm start`. Express serves `dist/` and the real-time backend from the same service.
 
+Open **Practice vs bot** from the host dashboard to play three sample questions using the regular Survival arena on your own. Use it to try movement, dash, shield, hazards, and answer selection. Practice works on a local server or on the hosted build and runs in memory, outside tournament rankings.
+
 ## Database and migrations
 
 SQLite opens at `DATABASE_PATH`, defaulting to `./data/qba.sqlite`. On startup, the service applies numbered SQL migrations from `db/migrations/` and inserts the seed quiz template if it is not present. `npm run db:seed` can apply the initial migration and seed template explicitly.
@@ -101,7 +103,7 @@ Railway volumes are attached to a service at runtime; data written during image 
 
 ## Render production target
 
-`render.yaml` defines a Docker web service, `/api/health` check, generated session secret, and a 1 GB disk mounted at `/var/data`. Set `PUBLIC_BASE_URL` to the final `https://<service>.onrender.com` URL in the Render dashboard. The service uses `DATABASE_PATH=/var/data/qba.sqlite`.
+`render.yaml` defines a Docker web service, `/api/health` check, generated session secret, and a 1 GB disk mounted at `/var/data`. For an existing Render service, verify that `SESSION_SECRET` is present in its Environment settings before deploying; add it there if missing. The production server exits before opening SQLite if the value is absent or a known placeholder. Keep the same secret across deployments to preserve sessions. Set `PUBLIC_BASE_URL` to the final `https://<service>.onrender.com` URL in the Render dashboard. The service uses `DATABASE_PATH=/var/data/qba.sqlite`.
 
 Render persistent disks are available on paid services, so this SQLite configuration is not a persistent free-tier deployment. A disk-backed Render service also runs one instance, which matches QBA’s in-memory active-match model. Check current Render plan and disk pricing before creating the service.
 
@@ -125,17 +127,18 @@ Students do not provide emails or accounts. Their nickname, selected character, 
 
 ## Latest verification
 
-Audit baseline: `d7b2339c84d47060b3f39ac6d03d3f254e4e4a64` (2026-11-24). BUG-001 follow-up started at `b226721a7d1887c2bc0c96f91446d6fe4b84acf9`.
+Latest committed baseline: `bf9775d4c336925ba6b533633dd33f8707800b97` (2026-11-24). Display Settings follow-up is currently uncommitted.
 
+- `node test/display-settings.test.js`: passed, 1/1.
 - `node test/config.test.js`: passed, 5/5, including missing/blank/short/placeholder rejection and startup rejection before SQLite creation.
 - `node test/core.test.js`: passed, 7 tests.
-- `npm run build`: passed; Vite reports a 1.93 MB minified JavaScript chunk (486 KB gzip), above its 500 KB warning threshold.
-- `npm test`: the config and core suites passed; the Socket.IO integration suite failed while waiting for `/api/health`. A previous isolated probe in this environment confirmed local TCP bind denial (`EPERM`); run the integration suite in WSL for network verification.
+- `npm run build`: passed, 41 modules; Vite reports a 1.93 MB minified JavaScript chunk (486 KB gzip), above its 500 kB warning threshold.
+- `npm test`: display, config and core suites passed; the Socket.IO integration test could not start because this environment rejects the test server's local TCP bind (`EPERM`). Run `node test/multiplayer.integration.test.js` in WSL for the two-player Q1→Q2 movement check; the harness now prints the child server startup error.
 - `npm audit --json`: blocked because the npm registry could not be resolved (`EAI_AGAIN`). Current dependency advisories are unknown.
 - Browser automation, physical devices, Render deployment/storage, and concurrent load have not been tested. No compatibility or participant-capacity claim is made.
 
 ## Troubleshooting
 
-- `GET /api/me` returning `401` means the browser has no valid host session; sign in again.
+- `GET /api/me` returning `401` while logged out is expected. If it persists after sign-in, check the `qba_session` cookie; changing `SESSION_SECRET` invalidates sessions, so sign in again.
 - `POST /api/auth/register` returning `409` means that email already has an account; use the sign-in tab.
 - A `500` includes a reference ID in the response and browser message. Search the Render service logs for that ID to find the server-side stack trace. Do not share passwords, session cookies, or `SESSION_SECRET` when sharing logs.

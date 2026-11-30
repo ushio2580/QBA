@@ -16,8 +16,11 @@ P0: confirmed critical breach, data loss, tournament corruption or core outage. 
 | BUG-004 | P1 | OPEN | Sudden-death append can mutate the shared question array across simultaneous matches | `makeBracketRound` / `newGame`; P13 |
 | BUG-005 | P2 | OPEN | Bye assignment does not avoid giving the same player consecutive byes | `pairPlayers` / `startRound`; P13 |
 | BUG-006 | P1 | OPEN | Player-to-spectator socket role switch leaves player marked connected and bound to spectator socket | `spectator:attach`; P14/P15 |
-| BUG-007 | P2 | OPEN | Integration harness hides server startup logs and reports generic health timeout | `test/multiplayer.integration.test.js`; QA reliability |
-| BUG-008 | P1 | OPEN (reported, not reproduced) | Match sometimes appears stuck after the first correct answer; Player 2 sometimes cannot move | local two-player gameplay; P07/P09/P11 |
+| BUG-007 | P2 | VERIFIED | Integration harness now includes bounded child-server output on startup failure | `test/multiplayer.integration.test.js`; QA reliability |
+| BUG-008 | P1 | VERIFIED | Prior answer position can cause an idle auto-lock in the next question | QA30 passes locally. The historical first snapshot failure remains unconfirmed. |
+| BUG-009 | P2 | IMPLEMENTED_UNVERIFIED | Display Settings fix exists locally; live dialog behavior and deployed commit are unverified | `renderAccessibility`; P18; browser confirmation pending |
+| BUG-010 | P1 | VERIFIED | Answer zones could spawn outside the arena after a player answered near the edge | QA32 and QA34 pass locally |
+| BUG-011 | P2 | VERIFIED | Answer HUD was rebuilt on snapshots and draw updates, adding render work | QA34 confirms answer nodes persist during movement. Online latency remains unmeasured. |
 
 ## Entries
 
@@ -85,23 +88,46 @@ P0: confirmed critical breach, data loss, tournament corruption or core outage. 
 
 ### BUG-007 — Integration-test startup failures are difficult to diagnose
 
-- Status: OPEN; test-harness behavior confirmed by source and current failed run.
+- Status: VERIFIED; the child server output is now included in a bounded startup-failure diagnostic.
 - Priority: P2, QA reliability.
 - Expected: startup failures show sanitized server diagnostics and cleanup waits for process exit.
-- Actual/source evidence: child server uses `stdio: 'ignore'`; a random port is selected from a fixed range; a failed health poll reports only `QBA server did not become healthy.`; cleanup waits a fixed 300 ms after sending SIGTERM.
-- Current run: `node test/multiplayer.integration.test.js` failed waiting for health. A separate local bind probe hit `EPERM`, so this environment could not exercise Socket.IO; logs were suppressed by the test harness.
-- Regression: capture bounded/sanitized child stderr, wait for child exit, and report port-bind/startup cause while retaining isolated temp DB/credentials.
+- Actual/source evidence: the harness captures the most recent 6 KB from child stdout/stderr and includes it plus the exit code when health polling fails. A direct test run displayed `listen EPERM` and the child stack trace instead of only a generic timeout.
+- Remaining limitation: the healthy multiplayer path still cannot be tested here because local TCP binds are denied. On shutdown, the harness now waits for process exit and sends SIGKILL after a 1-second fallback.
+- Regression: induce or encounter a server startup failure and confirm the bounded child diagnostic identifies the cause without exposing secrets; run the healthy path in WSL.
 
-### BUG-008 — Intermittent match freeze / Player 2 cannot move
+### BUG-008 — Player 2 remains locked in question 2
 
-- Status: OPEN; user-reported, not reproduced. No root cause confirmed.
+- Status: VERIFIED for the idle auto-lock defect in the local two-client regression. The user's historical first active snapshot is separate evidence.
 - Priority: provisional P1 because it can block the core multiplayer match.
-- Report: first question appears to answer correctly; the match sometimes then freezes, and Player 2 sometimes reports that movement stops.
-- Known evidence: static review found no direct cause in the normal question transition. Player movement is accepted only when the socket role is `player`, the tournament is active, and the game phase is `ACTIVE`; locked players are intentionally immobile until the next question resets `lockedAnswer`. BUG-006 provides a plausible role-transition failure if Player 2 entered spectator mode between rounds, but that does not explain a freeze within the same match by itself.
-- Test gap: the original integration case used one question and sent no answer. It has now been extended to use two questions, move both clients into Q1's correct zone, and check both clients receive Q2 and can move. The updated test has not completed a network run in this environment.
-- Reproduction: run the updated `node test/multiplayer.integration.test.js` in local WSL. Then create a quiz with at least two questions and start two distinct browser clients/devices. Complete Q1 correctly, wait through feedback and Q2 activation, and move each player independently. Record `matchId`, phase/question number, both `self.locked` values, socket connect/disconnect and attach events, and before/after coordinates. Do not log player tokens.
-- Regression: the updated integration case covers server state/position for two sockets after Q1. Add role-change coverage if Player 2 watched another match; physical touch control still needs a separate browser/device run.
-- Limitation: this audit environment blocks local TCP binds, so the updated integration scenario only received syntax/static review here. Do not change the game state machine until it reproduces or stronger evidence identifies a cause.
+- Report: Q1 can be answered correctly, but Q2 appears too quickly and Player 2 sometimes cannot move. Latest report says both players were unable to move in Q2. The same browser session also shows the old Display Settings FormData error.
+- Reproduction: user ran `node test/multiplayer.integration.test.js` in WSL. It failed after 10.38 seconds at line 152: `stateB2.self.locked` was `true`, expected `false`, after both clients received active Q2 state in the same match.
+- Reproduction in baseline server functions: an idle player at a north answer zone of Q1 could overlap a Q2 zone. A fixed random sequence yielded `lockedAnswer=null` at activation and a locked answer after 750 ms.
+- Fix: reset both position and lock state before each question. Validate receiving identities in QA30. Accept a lock snapshot in `ANSWER_LOCK` if both players lock on the same tick.
+- Regression: two independent sockets finish Q1 at an outer and north zone, start Q2 unlocked, wait past the hold timer, then both move authoritatively. PASS on local loopback. If the first-active-snapshot symptom recurs, capture player identity, phase, lock state, positions and connection state without tokens.
+- Latest evidence: the user-provided WSL run reached the gameplay assertions and reproduced the Q2 lock failure. Render root and `/api/health` returned HTTP 200 on 2026-11-25; the health response reported zero active tournaments. No live match, socket handshake, deployed commit, disk mount, or persistence check was performed.
+
+### BUG-009 — Display Settings FormData target is not a form
+
+- Status: IMPLEMENTED_UNVERIFIED locally; live service responds, but the deployed commit and dialog behavior are unverified.
+- Priority: P2, settings dialog save action throws and preferences are not applied.
+- Reproduction: open Display Settings, change any checkbox, click Save preferences. The prior handler called `new FormData(modal.querySelector('section'))`, which throws because a `section` is not an `HTMLFormElement`.
+- Root cause: the dialog used section markup while the submit handler assumed form semantics.
+- Fix in working tree: dialog is now a `<form>`; save uses its submit event and `new FormData(form)`. `src/display-settings.js` normalizes the three checkbox values to booleans. This code is not in `HEAD` yet, so the currently served bundle can still throw the reported exception.
+- Evidence: `node test/display-settings.test.js` PASS (1/1); Vite build PASS_WITH_WARNING. The error path is removed by source inspection; actual browser save/reload has not been tested.
+- Regression: verify each preference applies its root CSS class and survives page reload in a desktop and mobile browser.
+
+### BUG-010 — Answer zones outside the arena
+
+- Reproduction: the baseline centers answer zones on the previous player X and offsets by up to 165 px. Finishing at X=85 generated a circle centered at X=-80 in a deterministic run of the baseline functions. Letter placement varied with the shuffle.
+- Fix: build private, shuffled layouts from the fixed spawn coordinates. Move touch controls below the canvas and preserve the 16:9 canvas proportions in portrait and landscape.
+- Evidence: QA32 verifies four complete circles in bounds for both players across Q1 and Q2. QA34 confirms Chromium fits the canvas and keeps the touch controls visible below it in portrait and landscape.
+
+### BUG-011 — Repeated answer HUD rendering
+
+- Source evidence: incoming state updated the HUD at around 20 Hz and Phaser updated it at approximately 10 Hz. Both paths recreated every answer node.
+- Fix: use one HUD update loop and render the question and answer nodes on phase or question change. Cache the Phaser floor graphics and suppress movement/action sends while the transport is disconnected.
+- Evidence: QA34 verifies the same answer nodes remain mounted during movement over Socket.IO.
+- Remaining: measure frame timing and input latency on the physical devices and connections that reported slowness.
 
 ## Previously reported issue now addressed
 
@@ -109,6 +135,7 @@ The reported `Cannot read properties of null (reading 'map')` in tournament brac
 
 ## Risks not promoted to bugs
 
+- `GET /api/me` returning 401 without a host session is expected: the route handler returns the visitor to the public landing page. If it occurs after login, check the session cookie and whether `SESSION_SECRET` changed; changing it invalidates old host sessions.
 - Six-digit room codes rely on the global `/api/join` IP rate limit; no per-room guessing lockout was found. Distributed guessing/fill risk is unquantified and was not reproduced.
 - Render's generated secret and disk configuration are blueprint intent, not proof of live settings.
 - No dependency advisory result is available because `npm audit` could not reach the registry.
