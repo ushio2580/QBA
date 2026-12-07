@@ -187,7 +187,7 @@ test('two independent Socket.IO players receive a server-run Survival Quiz arena
   await closed;
 });
 
-test('host practice runs a private arena against a bot and leaves tournaments untouched', {timeout:35000}, async t=>{
+test('host practice runs a private arena against a bot and leaves tournaments untouched', {timeout:45000}, async t=>{
   await waitForHealth();
   const sockets=[];
   t.after(()=>{for(const socket of sockets)socket.disconnect();});
@@ -217,9 +217,9 @@ test('host practice runs a private arena against a bot and leaves tournaments un
   const duplicate=practiceSocket(cookie,base);
   assert.match((await eventOnce(duplicate,'room:error')).error,/other practice tab/i);
   duplicate.disconnect();
-  const completed=eventOnce(player,'practice:complete',()=>true,30000);
+  const completed=eventOnce(player,'practice:complete',()=>true,40000);
   for(const number of [1,2,3]){
-    const active=number===1?initial:await eventOnce(player,'game:state',state=>state.phase==='ACTIVE'&&state.questionNumber===number);
+    const active=number===1?initial:await eventOnce(player,'game:state',state=>state.phase==='ACTIVE'&&state.questionNumber===number,10000);
     verifySpawnAndZones(active);
     assert.equal('correctAnswerIndex' in active.question,false);
     assert.ok(active.players.some(p=>p.nickname==='Practice Bot'&&p.id!==active.self.id));
@@ -229,6 +229,7 @@ test('host practice runs a private arena against a bot and leaves tournaments un
     const scored=await feedback;
     assert.ok(scored.feedback.outcome.every(p=>p.answered),'both the human and the bot lock an answer');
     assert.ok(scored.feedback.explanation);
+    assert.ok(scored.endsAt - Date.now() > 4000, 'practice allows about five seconds to read the explanation');
   }
   assert.equal((await completed).total,3);
   assert.deepEqual(savedCounts(),before,'practice never inserts a tournament, match or answer attempt');

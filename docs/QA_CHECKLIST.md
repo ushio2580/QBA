@@ -52,6 +52,8 @@ The gate matrix records the latest known result; checks without evidence remain 
 | QA34 | BUG-010/BUG-011/P11 | Open practice from the dashboard in Chromium. Check 16:9 canvas fit and unobstructed controls at 390×844 and 844×390. Move with emulated touch and verify the answer nodes are retained across server snapshots. | PASS (local production build, headless Chromium, temporary SQLite) |
 | QA35 | P06/P07/P13 | Start with six connected players. Verify three active pairs, redrawing the three winners into one pair plus one bye, five completed duels and one champion. | PASS (2026-12-07, Socket.IO regression and headless Chromium). Browser verified QR rendering and invitation link/code entry. Camera scanning was not run. |
 | QA36 | BUG-012/P12 | With two living players at equal HP and equal correct counts, confirm faster correct responses decide the duel and totals reset for the next duel. | FAIL for tie-breaking in isolated server scoring and transition reproduction (2026-12-07). Socket.IO path and reset check pending. |
+| QA37 | BUG-013/P09 | In **Practice vs bot**, verify the correct letter, answer text and explanation appear after the reveal, with about five seconds to read, and clear for the next question. | PASS in local Chromium at 1280×800, 390×844 and 844×390 (2026-12-08). |
+| QA38 | BUG-013/P09 | In a regular two-player room with **Feedback time** set to 8, verify both the correct and incorrect player see the correct answer and the custom explanation only after reveal, and the panel remains past five seconds. | PASS in local Chromium at 1280×800 and 390×844 (2026-12-08). |
 
 ## Audit execution evidence — 2026-11-24
 

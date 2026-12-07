@@ -432,7 +432,7 @@ io.on('connection', socket => {
     const host = socketCookieHost(socket);
     if (!host) return socket.emit('room:error', { error: 'Sign in as a host to start practice.' });
     if (practices.has(host.id)) return socket.emit('room:error', { error: 'Close your other practice tab and try again.' });
-    const settings = normalizeSettings({ readingSeconds: 2, feedbackSeconds: 3 });
+    const settings = normalizeSettings({ readingSeconds: 2 });
     const players = new Map();
     for (const nickname of ['You', 'Practice Bot']) {
       const id = randomUUID();

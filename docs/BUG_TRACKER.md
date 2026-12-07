@@ -22,6 +22,7 @@ P0: confirmed critical breach, data loss, tournament corruption or core outage. 
 | BUG-010 | P1 | VERIFIED | Answer zones could spawn outside the arena after a player answered near the edge | QA32 and QA34 pass locally |
 | BUG-011 | P2 | VERIFIED | Answer HUD was rebuilt on snapshots and draw updates, adding render work | QA34 confirms answer nodes persist during movement. Online latency remains unmeasured. |
 | BUG-012 | P1 | OPEN / REPRODUCED | Correct-response time is omitted from duel scoring | `resolveQuestion`; P12, QA36 |
+| BUG-013 | P2 | VERIFIED locally | Practice answer explanation was easy to miss | Shared question HUD and practice feedback timer; P09, QA37 |
 
 ## Entries
 
@@ -136,6 +137,13 @@ P0: confirmed critical breach, data loss, tournament corruption or core outage. 
 - Root cause. `resolveQuestion` increments the participant's tournament-wide `responseTotal`. The match-local `responseTotal` read by `comparePlayers` stays zero for both players.
 - Expected. When both players are alive and tied on correct answers and HP, the shorter total time for correct answers decides the duel before sudden death (P12).
 - Regression. QA36 should check the full server path, including resetting the response total at each new duel. See BUG-002 for the separate outcome when a full tie survives sudden death.
+
+### BUG-013 — Practice answer explanation was easy to miss
+
+- Report on 2026-12-08. The host did not notice an explanation when playing **Practice vs bot**.
+- Reproduced in a local Chromium run of the baseline. The explanation appeared in the instruction subtitle at 9 px on desktop during a three-second practice window. The tournament setup controls apply to tournament rooms.
+- The shared HUD now shows the correct letter, answer text and any provided explanation in a dedicated panel. Practice uses the default five-second feedback window.
+- QA37 verified the practice panel in Chromium on desktop and at two emulated phone sizes. QA38 verified that a regular tournament displays the panel to both players and honors the configured eight-second reveal. Production and physical devices remain unverified.
 
 ## Previously reported issue now addressed
 

@@ -333,7 +333,7 @@ function renderGame(practice){
   currentView=practice?'practice-game':'game';
   if(!practice)history.replaceState({},'','/game');
   hudPhaseKey=null;hudQuestion=null;
-  app.innerHTML=`<main class="game-screen"><header class="game-top">${practice?brand():'<div class="brand"><span class="brand-icon">Q<span>✦</span></span><span>QUIZ BATTLE <b>ARENA</b></span></div>'}<div class="game-status"><span class="live-dot"></span> ${practice?'PRACTICE VS BOT':'LIVE MATCH'} <b id="game-round">ROUND 1</b></div><button class="icon-button" data-action="game-help" title="Controls">?</button></header><section class="game-layout"><div class="game-hud"><div class="question-progress"><span id="question-index">QUESTION 1 / 3</span><span id="phase-label">GET READY</span></div><h1 id="game-question">Prepare to move into an answer zone.</h1><img id="question-image" class="question-image hidden" alt="Question illustration"><p id="game-subtitle">Stand in a zone for 0.75 seconds to lock in your answer.</p><div class="countdown-row"><div class="countdown-track"><span id="countdown-fill"></span></div><b id="countdown">—</b></div></div><div class="arena-stage"><div class="arena-wrap"><div id="phaser-root"></div></div><div class="arena-controls"><div class="virtual-joystick" id="move-joystick" role="application" aria-label="Touch joystick for movement"><span class="joystick-caption">MOVE</span><div class="joystick-base"><div class="joystick-knob"></div></div></div><div class="touch-controls"><button class="touch-button dash-button" id="dash-button" aria-label="Dash, keyboard Space"><span>⇧</span><small id="dash-label">DASH</small></button><button class="touch-button ability-button" id="ability-button" aria-label="Shield, keyboard E"><span>◉</span><small id="ability-label">SHIELD</small></button></div><div class="move-hint">WASD / ARROWS <span>·</span> MOVE <span>·</span> SPACE DASH <span>·</span> E SHIELD</div></div></div><div class="answers-grid" id="answers-grid"></div><div class="game-note"><span>⚡</span><span>Your rival stays visible while moving. Anti-copy softens their position near answer zones and hides it after they lock.</span></div></section></main>`;
+  app.innerHTML=`<main class="game-screen"><header class="game-top">${practice?brand():'<div class="brand"><span class="brand-icon">Q<span>✦</span></span><span>QUIZ BATTLE <b>ARENA</b></span></div>'}<div class="game-status"><span class="live-dot"></span> ${practice?'PRACTICE VS BOT':'LIVE MATCH'} <b id="game-round">ROUND 1</b></div><button class="icon-button" data-action="game-help" title="Controls">?</button></header><section class="game-layout"><div class="game-hud"><div class="question-progress"><span id="question-index">QUESTION 1 / 3</span><span id="phase-label">GET READY</span></div><h1 id="game-question">Prepare to move into an answer zone.</h1><img id="question-image" class="question-image hidden" alt="Question illustration"><p id="game-subtitle">Stand in a zone for 0.75 seconds to lock in your answer.</p><div id="game-feedback" class="game-feedback" role="status"></div><div class="countdown-row"><div class="countdown-track"><span id="countdown-fill"></span></div><b id="countdown">—</b></div></div><div class="arena-stage"><div class="arena-wrap"><div id="phaser-root"></div></div><div class="arena-controls"><div class="virtual-joystick" id="move-joystick" role="application" aria-label="Touch joystick for movement"><span class="joystick-caption">MOVE</span><div class="joystick-base"><div class="joystick-knob"></div></div></div><div class="touch-controls"><button class="touch-button dash-button" id="dash-button" aria-label="Dash, keyboard Space"><span>⇧</span><small id="dash-label">DASH</small></button><button class="touch-button ability-button" id="ability-button" aria-label="Shield, keyboard E"><span>◉</span><small id="ability-label">SHIELD</small></button></div><div class="move-hint">WASD / ARROWS <span>·</span> MOVE <span>·</span> SPACE DASH <span>·</span> E SHIELD</div></div></div><div class="answers-grid" id="answers-grid"></div><div class="game-note"><span>⚡</span><span>Your rival stays visible while moving. Anti-copy softens their position near answer zones and hides it after they lock.</span></div></section></main>`;
   arena=startArena($('#phaser-root'),socket,{hud:updateGameHud});
   bindVirtualJoystick();
   $('#dash-button').addEventListener('pointerdown',e=>{e.preventDefault();pressDash();});$('#ability-button').addEventListener('pointerdown',e=>{e.preventDefault();pressAbility();});
@@ -390,7 +390,23 @@ function renderQuestionHud(state,question){
   if(question?.image)image.src=question.image;else image.removeAttribute('src');
   image.classList.toggle('hidden',!question?.image);
   const feedback=state.feedback;
-  $('#game-subtitle').textContent=feedback?`${feedback.explanation||'Answer revealed.'} · Correct answer: ${'ABCD'[feedback.correctAnswerIndex]}`:state.phase==='ACTIVE'?'Move into a glowing answer zone and stay there for 0.75 seconds.':state.phase==='READING'?'Take a moment to read. Hazards activate when the timer starts.':'Stand inside your choice for 0.75 seconds to lock it in.';
+  const subtitle = $('#game-subtitle');
+  subtitle.classList.toggle('hidden', Boolean(feedback));
+  subtitle.textContent = state.phase === 'ACTIVE'
+    ? 'Move into a glowing answer zone and stay there for 0.75 seconds.'
+    : state.phase === 'READING'
+      ? 'Take a moment to read. Hazards activate when the timer starts.'
+      : 'Stand inside your choice for 0.75 seconds to lock it in.';
+
+  const feedbackPanel = $('#game-feedback');
+  if (feedback) {
+    const index = feedback.correctAnswerIndex;
+    const answer = question?.answers[index];
+    const explanation = feedback.explanation?.trim();
+    feedbackPanel.innerHTML = `<strong>Correct answer: ${'ABCD'[index]}${answer ? `. ${esc(answer)}` : ''}</strong>${explanation ? `<p>${esc(explanation)}</p>` : ''}`;
+  } else {
+    feedbackPanel.replaceChildren();
+  }
   $('#answers-grid').innerHTML=(question?.answers||[]).map((answer,i)=>{
     const correct=feedback?.correctAnswerIndex===i;
     return `<div class="game-answer answer-${i} ${correct?'revealed-correct':''}"><b>${'ABCD'[i]}</b><span>${esc(answer)}</span>${correct?'<em>✓ CORRECT</em>':''}</div>`;
