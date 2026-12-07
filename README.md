@@ -11,7 +11,7 @@ The repository contains a complete first playable slice:
 - Persistent host accounts, quiz sets, question rows, tournament records, snapshots, brackets, attempts, and results.
 - Quiz editing, question reordering, 2–4 answer choices, per-question timing/damage/rewards, explanations, optional image references, preview, duplication, deletion, JSON/CSV/Excel import, and JSON export.
 - An editable 30-question seed quiz is stored in `db/seed-data.json` and copied to a new host account.
-- Real room codes, public join links, generated QR images, live lobby updates, host roster controls, host reattachment to live rooms, projector views, random single-elimination pairing, fair byes, match progression, and reconnect grace periods.
+- Real room codes, public join links, generated QR images, live lobby updates, host roster controls, host reattachment to live rooms, projector views, random single-elimination pairing, automatic byes, match progression, and reconnect grace periods.
 - Survival Quiz with private correct answers, per-player answer-zone arrangements, 0.75 second answer confirmation, a server clock, chaser monsters, warning spike traps, educational/arcade health rules, dash, and shield ability.
 - Separate educational ranking and tournament placement, analytics, CSV results export, reduced motion/high contrast/text size preferences, and an automated Socket.IO integration test.
 
@@ -54,6 +54,72 @@ The dependency manifest and lockfile (`package.json` and `package-lock.json`) ar
 For production-style local serving, run `npm run build` followed by `npm start`. Express serves `dist/` and the real-time backend from the same service.
 
 Open **Practice vs bot** from the host dashboard to play three sample questions using the regular Survival arena on your own. Use it to try movement, dash, shield, hazards, and answer selection. Practice works on a local server or on the hosted build and runs in memory, outside tournament rankings.
+
+## How to play Quiz Battle Arena
+
+### Host a tournament
+
+1. Sign in, open **New tournament**, and choose a **Question set**. Set **Players** to the room capacity and **Questions per match** to the number of regular questions in each duel.
+2. Click **Create room & show QR**. Share the QR code, use **Copy room link**, or share the six-digit room code.
+3. Check that everyone who plans to play is **online**. Remove any entries for people who will sit out, then click **Lock roster & start**. Follow the results under **Elimination rounds**.
+
+### Join and play
+
+1. Scan the QR code, open the invite link, or enter the six-digit code under **Join room** on the home page. Choose a nickname and robot, click **Join the lobby**, and wait for the host. Players can join without an account.
+2. When **Move to answer** appears, use the on-screen joystick on a phone or the arrow keys or WASD on a computer. Move into the circle marked with your answer letter and stay there for **0.75 seconds** to lock it in. The game reveals the correct answer after the question.
+3. If you win, click **Continue to bracket** and stay on the waiting screen. Your next duel opens automatically. If you are eliminated, you can click **Watch the tournament**.
+
+### How the bracket works
+
+Each round starts with a new random draw. The 1v1 duels run at the same time. When the number of remaining players is odd, one player is randomly given a **bye**, which means they skip that round and automatically advance. The tournament waits for all duels in the round to finish, then starts the next round after the configured break.
+
+| Players at the start | Round 1 | Round 2 | Final |
+| --- | --- | --- | --- |
+| **6** | 3 duels → 3 winners | 1 duel + 1 random bye → 2 finalists | 1 duel → champion |
+| **7** | 3 duels + 1 random bye → 4 advance | 2 duels → 2 finalists | 1 duel → champion |
+
+The duel winner is determined by survival, then correct answers, then remaining health. If both players survive with the same number of correct answers and the same health, the game can add extra questions. The final screen names the **Arena Champion** and shows the classroom ranking.
+
+### Prompt for an AI image generator
+
+```text
+Create one portrait infographic titled “Quiz Battle Arena — How to Play” for students and teachers. Use a clean dark background, bright cyan and violet accents, friendly robot icons, and large, high-contrast English text. Make it easy to read on a phone or classroom projector.
+
+At the top, show three numbered panels:
+1. “Create a room” — A teacher selects a quiz and shares a QR code, invite link, or six-digit room code. Represent the QR with a decorative square icon.
+2. “Join the lobby” — A student opens the invite, chooses a nickname and robot, and waits for the host to start.
+3. “Move to answer” — A robot stands inside a lettered answer circle for 0.75 seconds. Show a phone joystick and keyboard arrows.
+
+Below, show two compact tournament diagrams with arrows and one trophy at the end of each:
+“6 players” → “3 simultaneous duels” → “1 duel + 1 random bye” → “Final” → “Champion”
+“7 players” → “3 simultaneous duels + 1 random bye” → “2 simultaneous duels” → “Final” → “Champion”
+
+Add a short caption: “A bye means you skip one round and automatically advance.” Place the bye in Round 2 for six players and in Round 1 for seven. Give the labels and arrows enough space to read at a glance.
+```
+
+## Cómo jugar un torneo de seis personas
+
+| Ronda | Qué ocurre |
+| --- | --- |
+| 1 | El juego sortea tres parejas. Los tres duelos 1 contra 1 se juegan al mismo tiempo y avanzan sus ganadores. |
+| 2 | El juego vuelve a sortear. Dos de los tres ganadores se enfrentan y el tercero recibe un pase directo a la final. |
+| Final | El ganador de la ronda 2 se enfrenta a quien recibió el pase. Quien gana este duelo es el campeón. |
+
+Se juegan cinco duelos en total. La siguiente ronda se inicia automáticamente cuando terminan todos los duelos de la ronda y transcurre la pausa configurada. Cada duelo comienza con la vida completa.
+
+### Anfitrión
+
+1. Inicia sesión y abre **New tournament**. Elige un cuestionario en **Question set**. Para limitar la sala a seis personas, escribe **6** en **Players**. **Questions per match** empieza en tres.
+2. Pulsa **Create room & show QR**. Comparte el QR, el enlace de **Copy room link** o el código de seis dígitos.
+3. Confirma que los seis nombres aparezcan como **online**. Si queda un nombre que no va a jugar, retíralo de la lista antes de iniciar. Pulsa **Lock roster & start** y sigue las rondas en **Elimination rounds**.
+
+### Jugadores
+
+1. Escanea el QR, abre el enlace o introduce el código en **Join room** desde la página de inicio. Elige un apodo y un robot, pulsa **Join the lobby** y espera al anfitrión. Puedes entrar sin cuenta.
+2. Cuando aparezca **Move to answer**, usa las flechas, WASD o el joystick táctil. Lleva tu robot a la letra de tu respuesta y permanece dentro del círculo **0,75 segundos** para confirmarla.
+3. Si ganas, pulsa **Continue to bracket** y espera ahí. El siguiente duelo se abre automáticamente, incluso si recibiste el pase directo. Si quedas fuera, puedes pulsar **Watch the tournament** para seguir los duelos.
+
+El duelo se decide primero por supervivencia, después por aciertos y luego por vida restante. Si ambos siguen vivos y empatan en aciertos y vida, el juego puede añadir hasta tres preguntas de desempate. En modo **Educational**, las trampas y los enemigos pueden quitarte vida hasta dejarte con un punto. La pantalla final muestra al **Arena Champion** y el podio académico.
 
 ## Database and migrations
 
@@ -127,15 +193,15 @@ Students do not provide emails or accounts. Their nickname, selected character, 
 
 ## Latest verification
 
-Latest committed baseline: `bf9775d4c336925ba6b533633dd33f8707800b97` (2026-11-24). Display Settings follow-up is currently uncommitted.
+Local tournament verification on 2026-12-07 used baseline `f0b1e0e` and temporary SQLite.
 
 - `node test/display-settings.test.js`: passed, 1/1.
 - `node test/config.test.js`: passed, 5/5, including missing/blank/short/placeholder rejection and startup rejection before SQLite creation.
 - `node test/core.test.js`: passed, 7 tests.
 - `npm run build`: passed, 41 modules; Vite reports a 1.93 MB minified JavaScript chunk (486 KB gzip), above its 500 kB warning threshold.
-- `npm test`: display, config and core suites passed; the Socket.IO integration test could not start because this environment rejects the test server's local TCP bind (`EPERM`). Run `node test/multiplayer.integration.test.js` in WSL for the two-player Q1→Q2 movement check; the harness now prints the child server startup error.
-- `npm audit --json`: blocked because the npm registry could not be resolved (`EAI_AGAIN`). Current dependency advisories are unknown.
-- Browser automation, physical devices, Render deployment/storage, and concurrent load have not been tested. No compatibility or participant-capacity claim is made.
+- `npm test` passed 16/16 with local loopback access, including a complete six-player tournament.
+- Headless Chromium verified room creation, QR rendering, entry by link and room code, the waiting screen, the bye, and the same champion on all seven pages.
+- Physical QR scanning, Render gameplay and concurrent load remain unverified.
 
 ## Troubleshooting
 

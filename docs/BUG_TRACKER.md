@@ -21,6 +21,7 @@ P0: confirmed critical breach, data loss, tournament corruption or core outage. 
 | BUG-009 | P2 | IMPLEMENTED_UNVERIFIED | Display Settings fix exists locally; live dialog behavior and deployed commit are unverified | `renderAccessibility`; P18; browser confirmation pending |
 | BUG-010 | P1 | VERIFIED | Answer zones could spawn outside the arena after a player answered near the edge | QA32 and QA34 pass locally |
 | BUG-011 | P2 | VERIFIED | Answer HUD was rebuilt on snapshots and draw updates, adding render work | QA34 confirms answer nodes persist during movement. Online latency remains unmeasured. |
+| BUG-012 | P1 | OPEN / REPRODUCED | Correct-response time is omitted from duel scoring | `resolveQuestion`; P12, QA36 |
 
 ## Entries
 
@@ -128,6 +129,13 @@ P0: confirmed critical breach, data loss, tournament corruption or core outage. 
 - Fix: use one HUD update loop and render the question and answer nodes on phase or question change. Cache the Phaser floor graphics and suppress movement/action sends while the transport is disconnected.
 - Evidence: QA34 verifies the same answer nodes remain mounted during movement over Socket.IO.
 - Remaining: measure frame timing and input latency on the physical devices and connections that reported slowness.
+
+### BUG-012 — Correct-response time is omitted from duel scoring
+
+- Reproduction on 2026-12-07. With equal HP and one correct answer each, simulated answer locks at 1,000 and 3,000 ms advanced to an extra question. The reproduction executed the real server scoring and transition functions with simulated I/O on Node 22.
+- Root cause. `resolveQuestion` increments the participant's tournament-wide `responseTotal`. The match-local `responseTotal` read by `comparePlayers` stays zero for both players.
+- Expected. When both players are alive and tied on correct answers and HP, the shorter total time for correct answers decides the duel before sudden death (P12).
+- Regression. QA36 should check the full server path, including resetting the response total at each new duel. See BUG-002 for the separate outcome when a full tie survives sudden death.
 
 ## Previously reported issue now addressed
 

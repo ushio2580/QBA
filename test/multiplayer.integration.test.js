@@ -238,3 +238,90 @@ test('host practice runs a private arena against a bot and leaves tournaments un
   const fresh=await eventOnce(restarted,'game:state',state=>state.phase==='PREPARE');
   assert.notEqual(fresh.matchId,initial.matchId);
 });
+
+test('six players advance through three rounds to one champion', {timeout:60000}, async t => {
+  await waitForHealth();
+  const sockets = [];
+  t.after(() => sockets.forEach(socket => socket.disconnect()));
+  function openSocket(options = {}) {
+    const socket = connect(base, { transports: ['websocket'], autoConnect: false, ...options });
+    sockets.push(socket);
+    return socket;
+  }
+
+  const { response } = await post('/api/auth/register', {
+    email: 'six@example.test', password: 'long-test-password', displayName: 'Class host'
+  });
+  const cookie = response.headers.get('set-cookie').split(';')[0];
+  const { data: quiz } = await post('/api/quizzes', {
+    title: 'Class tournament',
+    questions: [{ question: 'How much is two plus two?', answers: ['Four', 'Five'], correctAnswerIndex: 0 }]
+  }, cookie);
+  const { data: room } = await post('/api/tournaments', {
+    quizId: quiz.id,
+    settings: { maxPlayers: 6, questionsPerMatch: 1, readingSeconds: 1, feedbackSeconds: 2,
+      restSeconds: 2, randomAnswers: false }
+  }, cookie);
+  const qr = await fetch(`${base}/api/tournaments/${room.publicId}/qr`, { headers: { Cookie: cookie } }).then(r => r.json());
+  assert.equal(qr.joinUrl, `${base}/join/${room.publicId}`);
+  assert.match(qr.dataUrl, /^data:image\/png;base64,/);
+
+  const host = openSocket({ extraHeaders: { Cookie: cookie } });
+  host.on('connect', () => host.emit('host:attach', { publicId: room.publicId }));
+  host.connect();
+  const clients = new Map();
+  for (const nickname of ['Ana', 'Bruno', 'Carla', 'Dani', 'Eva', 'Luis']) {
+    const { data: player } = await post('/api/join', { publicId: room.publicId, nickname });
+    const socket = openSocket();
+    const client = { socket, state: null };
+    clients.set(player.playerId, client);
+    socket.on('game:state', state => { client.state = state; });
+    socket.on('connect', () => socket.emit('player:attach', { token: player.token }));
+    const ready = eventOnce(socket, 'player:ready');
+    socket.connect();
+    await ready;
+  }
+  const lobby = await fetch(`${base}/api/tournaments/${room.publicId}`, { headers: { Cookie: cookie } }).then(r => r.json());
+  assert.equal(lobby.connectedCount, 6);
+
+  async function playDuel(match) {
+    const result = eventOnce(host, 'match:result', value => value.matchId === match.id, 15000);
+    const answers = match.players.map(async (player, index) => {
+      const client = clients.get(player.id);
+      await eventOnce(client.socket, 'game:state', state => state.matchId === match.id && state.phase === 'ACTIVE');
+      // The first player chooses Four, the second chooses Five, through their own answer zones.
+      return moveToAnswer(client.socket, () => client.state, index);
+    });
+    const [outcome] = await Promise.all([result, ...answers]);
+    assert.equal(outcome.winnerId, match.players[0].id);
+    return outcome.winnerId;
+  }
+
+  let survivors = new Set(clients.keys());
+  let results;
+  host.on('tournament:complete', value => { results = value; });
+  for (const [i, expectedDuels] of [3, 1, 1].entries()) {
+    const nextRound = eventOnce(host, 'tournament:state', state => state.status === 'active' && state.round === i + 1);
+    if (i === 0) host.emit('host:start');
+    const bracket = await nextRound;
+    const rows = bracket.rounds[i];
+    const participants = rows.flatMap(row => row.players.map(player => player.id));
+    assert.equal(participants.length, survivors.size);
+    assert.deepEqual(new Set(participants), survivors);
+    const duels = rows.filter(row => row.status === 'active');
+    const byes = rows.filter(row => row.status === 'bye');
+    assert.equal(duels.length, expectedDuels);
+    assert.ok(duels.every(row => row.players.length === 2));
+    assert.equal(byes.length, i === 1 ? 1 : 0);
+    for (const bye of byes) assert.deepEqual(bye.players, [bye.winner]);
+    const roundComplete = eventOnce(host, 'tournament:state', state =>
+      state.round === i + 1 && state.rounds[i].every(row => row.status === 'complete' || row.status === 'bye')
+      && (i < 2 || state.status === 'complete'), 15000);
+    const [finished, winners] = await Promise.all([roundComplete, Promise.all(duels.map(playDuel))]);
+    survivors = new Set([...winners, ...byes.map(row => row.winner.id)]);
+    if (i === 2) assert.equal(finished.rounds.flat().filter(row => row.status === 'complete').length, 5);
+  }
+  assert.deepEqual([...survivors], [results.champion.id]);
+  assert.equal(results.gamingRanking[0].id, results.champion.id);
+  assert.deepEqual(new Set(results.educationalRanking.map(player => player.id)), new Set(clients.keys()));
+});

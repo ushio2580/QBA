@@ -77,3 +77,17 @@ Append concise entries chronologically. Link actual commits and sanitized eviden
 - Private **Practice vs bot** at `/practice` shares the arena, server movement and feedback. It runs three seeded questions in memory. Updated `README.md` and `test/multiplayer.integration.test.js` with the entry point and regression coverage.
 - Checks. `npm test` PASS 15/15 with authorized loopback access and temporary SQLite on Node 22. `npm run build` PASS with the existing chunk-size warning. Headless Chromium on Windows using the private WSL interface verified dashboard entry, emulated touch movement, retained answer nodes and canvas/control fit at 390×844 and 844×390. `git diff --check` PASS.
 - Pending. No production deployment, cross-country latency, physical-device or load verification. Existing HTTP error logging remains available. A bounded gameplay diagnostic is a follow-up if the remote slowness persists.
+
+## 2026-12-07 — Six-player tournament walkthrough
+
+- Baseline `main` at `f0b1e0e046d76316daa13e4b7b691789553a02cf` with a clean worktree and a matching cached tracking ref. The remote was not refreshed.
+- Added a Spanish host/player walkthrough to `README.md` and a six-player regression to `test/multiplayer.integration.test.js`. QA35 verified three simultaneous matches, one random bye in the second round, five completed duels and a single champion.
+- The focused integration check passed. `npm test` passed 16/16 with authorized loopback access and temporary SQLite. `npm run build` passed with the existing chunk-size warning. A disposable Playwright run in headless Chromium opened seven independent sessions, verified QR rendering and join by link/code, answered via keyboard and confirmed the same champion on every page.
+- Recorded BUG-012 after an isolated server reproduction. Response time was recorded for results but omitted from the duel's tie-break, causing an unnecessary extra question. The next gameplay check is to confirm BUG-012 over Socket.IO and verify the tie-break after correction.
+- Physical QR scanning, device play, Render and concurrent load remain unverified. No deployment or application changes were required for the walkthrough.
+
+## 2026-12-07 — English tournament guide and infographic prompt
+
+- Baseline `main` at `f0b1e0e046d76316daa13e4b7b691789553a02cf`, with the earlier guide, QA notes and integration regression still in the working tree.
+- Added English host/player instructions, six- and seven-player bracket examples, and an image-generation prompt to `README.md`. The seven-player example follows the local pairing check, which produced three duels plus a bye, two duels, and then the final.
+- Checked the guide against the interface and recorded QA evidence. This documentation update does not change deployment or gameplay.

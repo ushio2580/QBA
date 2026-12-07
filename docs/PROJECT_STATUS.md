@@ -1,12 +1,12 @@
 # QBA — Current project status
 
-Last updated 2026-11-30. Local two-player regressions now pass for Q2 movement and answer zone bounds. The host dashboard has a private practice match against a bot. See `docs/DEVELOPMENT_LOG.md` for earlier audits and deployment evidence.
+Last updated 2026-12-07. A six-player tournament reached one champion in both the Socket.IO regression and a local Chromium run. See `docs/DEVELOPMENT_LOG.md` for earlier audits and deployment evidence.
 
 ## Repository baseline
 
 - Repository: `https://github.com/ushio2580/QBA`; branch: `main`.
 - Initial local audit HEAD: `d7b2339c84d47060b3f39ac6d03d3f254e4e4a64` (`Fix tournament bracket and mobile controls`).
-- Latest completed commit: `bf9775d4c336925ba6b533633dd33f8707800b97` (`fix: reject invalid production session secrets and cover multiplayer progression`). Current review baseline is this SHA on `main`; `origin/main` is the configured tracking ref, but no remote API refresh was performed.
+- Current review baseline is `f0b1e0e046d76316daa13e4b7b691789553a02cf` (`Fix arena answer zones and add bot practice`). The worktree started clean on `main`, matching the cached `origin/main`. A fresh remote comparison was not performed.
 - At the 2026-11-30 task start the worktree contained uncommitted README, docs, package script, frontend and integration test changes plus untracked Display Settings files. Those changes were preserved. Local HEAD and the cached `origin/main` matched. The remote was not refreshed.
 - Local HEAD and `origin/main` matched at audit start. A read-only GitHub API lookup confirmed the same commit SHA on remote `main`; the connected GitHub integration reports pull-only permission. The user owns pushes.
 - No tracked changes existed at initial audit start. Pre-existing untracked imports were `AGENTS.md`, `AGENTS.md:Zone.Identifier`, `START_HERE.md`, and `docs/`; they were preserved. The initial audit changed documentation only. The later BUG-001 follow-up modifies the server/configuration code and tests as recorded below.
@@ -33,14 +33,14 @@ Last updated 2026-11-30. Local two-player regressions now pass for Q2 movement a
 | P03 | Quiz editor | IMPLEMENTED_UNVERIFIED | CRUD/editor code exists; no browser CRUD, Unicode or round-trip test. |
 | P04 | Seed/import/export | IMPLEMENTED_UNVERIFIED | Unit test verifies at least 30 valid editable seed questions. CSV/XLSX/JSON import/export behavior is not tested. |
 | P05 | Persistence/snapshots | IMPLEMENTED_UNVERIFIED | SQLite migrations and quiz snapshot code exist; no isolated restart-persistence or active-snapshot test. |
-| P06 | Rooms/QR/lobby | IMPLEMENTED_UNVERIFIED | User WSL integration reached the gameplay assertions after room creation, player joins and lobby attach. QR scanning and device join remain untested. |
-| P07 | Real-time multiplayer | IMPLEMENTED_UNVERIFIED | QA29 and QA30 pass for two local Socket.IO connections. Cross-country latency and load remain unmeasured. |
+| P06 | Rooms/QR/lobby | IMPLEMENTED_UNVERIFIED | QA35 verifies the QR image, link, room code and six connected players locally. Physical QR scanning and public URL reachability remain unverified. |
+| P07 | Real-time multiplayer | IMPLEMENTED_UNVERIFIED | QA29/30 cover two local clients. QA35 verified six player connections through tournament completion. Cross-country latency and load remain unmeasured. |
 | P08 | Survival arena | IMPLEMENTED_UNVERIFIED | QA32 keeps all four answer zones within reach in both questions for both players. A three-question practice match runs against a bot. |
 | P09 | Question flow | IMPLEMENTED_UNVERIFIED | Local tests cover locking, feedback, Q2 idle and movement, and three-question practice completion. Timeout boundaries remain unverified. |
 | P10 | Health/rules | IMPLEMENTED_UNVERIFIED | Educational/arcade rule code exists; environmental HP floor and damage boundary tests are absent. |
 | P11 | Responsive controls | IMPLEMENTED_UNVERIFIED | Chromium verifies the 16:9 canvas and unobstructed controls at 390×844 and 844×390. Emulated touch moves the player on the server. Physical device checks are pending. |
-| P12 | Winner fairness | IMPLEMENTED_UNVERIFIED | Helper tie-break unit tests pass. BUG-002 remains in simultaneous elimination and sudden-death exhaustion. |
-| P13 | Tournament | IMPLEMENTED_UNVERIFIED | Dense bracket serialization regression passes unit tests. Full bracket, repeated-bye, round-isolation and pause regressions remain open. |
+| P12 | Winner fairness | IMPLEMENTED_UNVERIFIED | QA35 verifies winners with different correct-answer counts. BUG-002 covers simultaneous elimination and exhausted sudden death. BUG-012 reproduces an extra question with equal correct-answer counts and HP despite different response times. |
+| P13 | Tournament | IMPLEMENTED_UNVERIFIED | QA35 verifies three parallel duels, one bye in round 2 and one champion after five duels. Other roster sizes, repeated byes, sudden-death isolation and pause timing remain open. |
 | P14 | Reconnection/host controls | IMPLEMENTED_UNVERIFIED | Reattach, 30-second grace and pause/resume code exists; not covered by executable integration tests. BUG-003 and BUG-006 remain. |
 | P15 | Spectator/projector | IMPLEMENTED_UNVERIFIED | Multi-arena previews, bracket and selection code exist. Role switching has BUG-006; no spectator payload or browser test. Preview is a simplified DOM arena, not the Phaser renderer. |
 | P16 | Enemies/hazards/power-ups | IN_PROGRESS | Current slice has a chaser, warning spike traps, dash and shield. Other enemy types, power-up drops and destructible props are absent. |

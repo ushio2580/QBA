@@ -50,6 +50,8 @@ The gate matrix records the latest known result; checks without evidence remain 
 | QA32 | BUG-010/P08/P11 | Verify all four answer circles are visible within world bounds and spawn is outside them for both players across Q1 and Q2. | PASS (local Socket.IO world geometry) |
 | QA33 | P07/P08/P17 | A host can play three questions against a bot and restart. Guests, foreign origins and duplicate sessions are denied. Verify no saved tournament, match or attempts. | PASS (local Socket.IO and temporary SQLite) |
 | QA34 | BUG-010/BUG-011/P11 | Open practice from the dashboard in Chromium. Check 16:9 canvas fit and unobstructed controls at 390×844 and 844×390. Move with emulated touch and verify the answer nodes are retained across server snapshots. | PASS (local production build, headless Chromium, temporary SQLite) |
+| QA35 | P06/P07/P13 | Start with six connected players. Verify three active pairs, redrawing the three winners into one pair plus one bye, five completed duels and one champion. | PASS (2026-12-07, Socket.IO regression and headless Chromium). Browser verified QR rendering and invitation link/code entry. Camera scanning was not run. |
+| QA36 | BUG-012/P12 | With two living players at equal HP and equal correct counts, confirm faster correct responses decide the duel and totals reset for the next duel. | FAIL for tie-breaking in isolated server scoring and transition reproduction (2026-12-07). Socket.IO path and reset check pending. |
 
 ## Audit execution evidence — 2026-11-24
 
